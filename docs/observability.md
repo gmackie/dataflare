@@ -46,7 +46,38 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <server key>,X-Dataflare-Project=<project>"
 ```
 
-or forward them from a collector, with one more exporter in its traces pipeline:
+For Effect 4 on the server, install a JSON OTLP tracer layer in the application
+runtime. This example sends a single span and flushes it when the layer closes.
+
+```ts
+import { Effect, Layer } from 'effect';
+import { FetchHttpClient } from 'effect/http';
+import { OtlpSerialization, OtlpTracer } from 'effect/observability';
+
+const key = process.env.DATAFLARE_SERVER_KEY;
+if (!key) throw new Error('Set DATAFLARE_SERVER_KEY in the server environment');
+
+const telemetry = OtlpTracer.layer({
+  url: 'https://<dataflare>/otlp/v1/traces',
+  resource: { serviceName: 'checkout' },
+  headers: {
+    Authorization: `Bearer ${key}`,
+    'X-Dataflare-Project': 'checkout',
+  },
+  maxBatchSize: 1000,
+}).pipe(Layer.provide(OtlpSerialization.layerJson), Layer.provide(FetchHttpClient.layer));
+
+await Effect.runPromise(
+  Effect.void.pipe(Effect.withSpan('checkout.example'), Effect.provide(telemetry)),
+);
+```
+
+Use a stable layer for a long-running service. For logs, use
+`OtlpLogger.layer` with the same JSON and HTTP layers, and point it at
+`/otlp/v1/logs`. Keep the server key in the server environment.
+
+Alternatively, forward signals from a collector by adding an exporter to its
+pipeline:
 
 ```yaml
 exporters:
@@ -91,3 +122,27 @@ project, service, endpoint and five-minute bucket. Slow and failed traces have
 separate budgets, and randomly sampled traces are retained independently. The
 default is 20 when the span stream is bound, and Observe sets 20 explicitly.
 Every request still counts in the D1 rollups, including slow requests.
+
+## Browser events and traces
+
+If your site already uses OpenTelemetry, give the Dataflare SDK a callback that
+reads the active span when an event is captured.
+
+```ts
+import { trace } from '@opentelemetry/api';
+import { glass } from '@gmacko/dataflare-web';
+
+glass.init({
+  host: '/_glass',
+  project: 'checkout',
+  traceContext: () => trace.getActiveSpan()?.spanContext(),
+});
+```
+
+Dataflare stores the IDs as event properties `$trace_id` and `$span_id` on
+events with a session. Cookieless capture omits them. Use the trace ID and
+event time to look up the span via
+`GET /api/observability/traces/{trace_id}?project=checkout&from=…&to=…`.
+The app's OpenTelemetry instrumentation controls span export and propagation
+to the app's own backend. Dataflare's browser capture does not send OTLP or
+attach a server credential.

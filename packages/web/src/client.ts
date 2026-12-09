@@ -60,6 +60,23 @@ function autocaptureOf(option: GlassOptions['autocapture']): AutocaptureOptions 
   return option === true || !option ? {} : option;
 }
 
+function traceProperties(getContext: NonNullable<GlassOptions['traceContext']>) {
+  try {
+    const context = getContext();
+    if (!context) return;
+    const { traceId, spanId } = context;
+    if (
+      /^[0-9a-f]{32}$/.test(traceId) &&
+      /^[0-9a-f]{16}$/.test(spanId) &&
+      /[1-9a-f]/.test(traceId) &&
+      /[1-9a-f]/.test(spanId)
+    )
+      return { $trace_id: traceId, $span_id: spanId };
+  } catch {
+    // Tracing integrations must not interrupt analytics capture.
+  }
+}
+
 export class Dataflare {
   readonly version = GLASS_VERSION;
   private options: GlassOptions | null = null;
@@ -189,12 +206,6 @@ export class Dataflare {
   capture(event: string, props: Record<string, unknown> = {}): string | null {
     const store = this.store;
     if (!store || !this.transport) return null;
-    const release = this.options?.release;
-    if (event === '$exception' && release && props.$release === undefined)
-      props = { ...props, $release: release };
-    const groups = this.groupsNow();
-    if (Object.keys(groups).length && props.$groups === undefined)
-      props = { ...props, $groups: groups };
     const session = store.session();
     if (session.isNew && this.replay) void this.restartReplay();
     const wire: WireEvent = {
@@ -207,7 +218,7 @@ export class Dataflare {
       url: location.href,
       referrer: document.referrer || null,
       title: document.title,
-      props,
+      props: this.captureProperties(event, props, store.cookieless),
     };
     const active = this.flags();
     if (Object.keys(active).length > 0) wire.flags = active;
@@ -216,6 +227,18 @@ export class Dataflare {
     if (this.options?.debug) console.debug('[glass]', final.event, final);
     this.transport.push(final);
     return final.id;
+  }
+
+  private captureProperties(event: string, props: Record<string, unknown>, cookieless: boolean) {
+    const release = this.options?.release;
+    if (event === '$exception' && release && props.$release === undefined)
+      props = { ...props, $release: release };
+    const groups = this.groupsNow();
+    if (Object.keys(groups).length && props.$groups === undefined)
+      props = { ...props, $groups: groups };
+    const getContext = this.options?.traceContext;
+    const trace = !cookieless && getContext ? traceProperties(getContext) : undefined;
+    return trace ? { ...props, ...trace } : props;
   }
 
   /**
