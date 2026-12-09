@@ -232,6 +232,49 @@ describe('SDK features end to end', { timeout: 120_000 }, () => {
     await page.context().close();
   });
 
+  it('stores active trace IDs on session events and skips invalid or cookieless context', async () => {
+    const context = await browser.newContext({ userAgent: UA });
+    const page = await context.newPage();
+    await page.goto(`${server.demoUrl}/blank`);
+    const source = `data:text/javascript;base64,${readFileSync(ESM).toString('base64')}`;
+    const traceId = '123456789abcdef0123456789abcdef0';
+    const spanId = '123456789abcdef0';
+    await page.evaluate(
+      async ({ source, host, traceId, spanId }) => {
+        const { glass } = await import(source);
+        let activeTrace = traceId;
+        glass.init({
+          host,
+          project: 'demo',
+          autocapture: false,
+          traceContext: () => ({ traceId: activeTrace, spanId }),
+        });
+        glass.capture('trace_context_valid');
+        activeTrace = '00000000000000000000000000000000';
+        glass.capture('trace_context_invalid');
+        activeTrace = traceId;
+        glass.consent(false);
+        glass.capture('trace_context_cookieless');
+        await glass.flush();
+      },
+      { source, host: server.glassUrl, traceId, spanId },
+    );
+    const result = await api<{
+      rows: Array<{ event: string; trace_id: string | null; span_id: string | null }>;
+    }>('POST', '/api/sql', {
+      project: 'demo',
+      query: `SELECT event, json_extract(props, '$."$trace_id"') AS trace_id,
+                     json_extract(props, '$."$span_id"') AS span_id
+              FROM events WHERE event LIKE 'trace_context_%' ORDER BY event`,
+    });
+    assert.deepEqual(result.rows, [
+      { event: 'trace_context_cookieless', trace_id: null, span_id: null },
+      { event: 'trace_context_invalid', trace_id: null, span_id: null },
+      { event: 'trace_context_valid', trace_id: traceId, span_id: spanId },
+    ]);
+    await context.close();
+  });
+
   it('turns captureException into an issue', async () => {
     const page = await visit('/');
     await page.evaluate(async () => {

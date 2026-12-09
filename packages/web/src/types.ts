@@ -112,6 +112,8 @@ export interface GlassOptions {
   persistence?: Persistence;
   /** `false` disables all autocapture. */
   autocapture?: boolean | AutocaptureOptions;
+  /** Active OpenTelemetry span context to attach to events with a session. */
+  traceContext?: () => { traceId: string; spanId: string } | null | undefined;
   /** Session replay. Off unless a sample rate is set. */
   replay?: ReplayOptions | false;
   /** Fetch feature flags on init. Default true. */
