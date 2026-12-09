@@ -44,7 +44,12 @@ jobs:
         run: pnpm build
       - id: deployments
         name: Check deployment configs
-        run: node scripts/check-deployments.ts
+        run: |
+          node scripts/check-deployments.ts
+          for profile in district educateos-site observe; do
+            pnpm --dir deploy/cloudflare run prepare:worker "${profile}"
+            pnpm --dir deploy/cloudflare run deploy:worker --dry-run
+          done
 
       - name: Report to ForgeGraph
         if: always()

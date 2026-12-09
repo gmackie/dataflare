@@ -9,6 +9,8 @@
       "!**/.glass",
       "!**/coverage",
       "!**/.stryker-tmp",
+      "!deploy/cloudflare/.cloudflare",
+      "!deploy/cloudflare/.generated",
       "!.github/workflows/glass.yml",
       "!site/public/demo",
       "!packages/dashboard/src/components/world-paths.ts",

@@ -1,0 +1,13 @@
+{
+  "name": "@dataflare/cloudflare-deploy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:worker": "node ../../scripts/prepare-cf-deployment.ts",
+    "deploy:worker": "cf deploy --no-provision"
+  },
+  "devDependencies": {
+    "cf": "1.0.0-rc.7",
+    "wrangler": "4.164.0"
+  }
+}
