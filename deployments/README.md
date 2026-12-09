@@ -2,7 +2,8 @@
 
 The Dataflare Workers we run, deployed by ForgeGraph (app `dataflare`) from this fork (DATFLR-7).
 A merge to `main` runs CI (`.forgejo/workflows/ci.yml`). Each ForgeGraph target then builds the
-Worker from source with `pnpm build` and deploys it: D1 migrations first, then `wrangler deploy`.
+Worker from source with `pnpm build`, prepares the deployment profile with `cf migrate`, and applies
+D1 migrations before uploading the Worker with `cf`.
 
 | Directory         | Worker                     | Cloudflare account    | Health                                                               | Store      |
 | ----------------- | -------------------------- | --------------------- | -------------------------------------------------------------------- | ---------- |
@@ -12,7 +13,7 @@ Worker from source with `pnpm build` and deploys it: D1 migrations first, then `
 
 Each `.glass/` has:
 
-- `wrangler.jsonc`: what ForgeGraph deploys. `main` and `migrations_dir` point at
+- `wrangler.jsonc`: the source profile used by `cf migrate`. `main` and `migrations_dir` point at
   `packages/worker/dist/`, which `pnpm build` writes. Edit this file directly; the Dataflare CLI's
   `upgrade` is not used here, because upstream releases arrive as merges into this fork.
 - `config.json`: what the CLI reads for operational commands run from the deployment directory

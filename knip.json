@@ -12,6 +12,9 @@
       "project": ["scripts/**/*.ts", "e2e/**/*.ts"],
       "ignoreDependencies": ["@stryker-mutator/core"]
     },
+    "deploy/cloudflare": {
+      "entry": ["cloudflare.config.ts", "wrangler.config.ts"]
+    },
     "packages/web": {
       "entry": ["src/index.ts", "src/script.ts", "src/replay.ts", "test/**/*.test.ts"]
     },
