@@ -164,6 +164,10 @@ def main():
         for name in events:
             delete(catalog, name, LessThan("ts_ms", int(cutoff)), f"events before {cutoff}")
 
+        for table in job.get("telemetry_tables") or []:
+            column = "start_ms" if table == "spans" else "ts_ms"
+            delete(catalog, f"{ns}.{table}", LessThan(column, int(cutoff)), f"{table} before {cutoff}")
+
     json.dump(
         {
             "deletions": [d["id"] for d in (job.get("deletions") or []) + (job.get("group_deletions") or [])],

@@ -15,11 +15,21 @@ import type { Readable, Writable } from 'node:stream';
 import { after, before, describe, it, mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { exceptionInfo, fingerprint, issueIdFor } from '@dataflare/core/issues';
-import { LAKE_TABLES, type LakeSchemaChange, lakeFields } from '@dataflare/core/lake';
+import {
+  LAKE_TABLES,
+  type LakeSchemaChange,
+  lakeFields,
+  lakeTableName,
+  TELEMETRY_TABLES,
+  type TelemetryTable,
+} from '@dataflare/core/lake';
+import type { TraceResult } from '@dataflare/core/observability';
+import type { LogsResult } from '@dataflare/core/telemetry';
 import { configureExports, runExports } from '../src/exports.ts';
 import { clearGroupTypeCache } from '../src/ingest.ts';
 import { D1Store } from '../src/stores/d1.ts';
 import { LakeStore } from '../src/stores/lake.ts';
+import { telemetryStores } from '../src/stores/telemetry.ts';
 import type { EventStore } from '../src/stores/types.ts';
 import { type TestApp, testApp } from './harness.ts';
 
@@ -185,7 +195,138 @@ const CART_ERROR = {
 };
 const CART_ISSUE = issueIdFor(await fingerprint(exceptionInfo(CART_ERROR, 'acme.com')));
 
+const hex = (n: number, length: number) => n.toString(16).padStart(length, '0');
+const nanos = (ms: number) => String(BigInt(ms) * 1_000_000n);
+const text = (key: string, value: string) => ({ key, value: { stringValue: value } });
+/** A trace of an ordinary request, and one whose child span has an event. */
+const PLAIN_TRACE = hex(0xa1, 32);
+const EVENT_TRACE = hex(0xa2, 32);
+
+/** Spans of two services, as a collector exports them. Whole milliseconds, so D1 and the lake agree. */
+function otlpTraces(now: number) {
+  const span = (
+    trace: string,
+    id: number,
+    parent: number | null,
+    name: string,
+    startAgo: number,
+    ms: number,
+    extra: object = {},
+  ) => ({
+    traceId: trace,
+    spanId: hex(id, 16),
+    ...(parent && { parentSpanId: hex(parent, 16) }),
+    name,
+    kind: parent ? 3 : 2,
+    startTimeUnixNano: nanos(now - startAgo),
+    endTimeUnixNano: nanos(now - startAgo + ms),
+    status: { code: 0 },
+    ...extra,
+  });
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [text('service.name', 'acme'), text('host.name', 'edge-1')] },
+        scopeSpans: [
+          {
+            spans: [
+              span(PLAIN_TRACE, 1, null, 'GET /pricing', 600_000, 42, {
+                attributes: [
+                  text('http.route', '/pricing'),
+                  { key: 'http.response.status_code', value: { intValue: '200' } },
+                  { key: 'cached', value: { boolValue: true } },
+                ],
+              }),
+              span(PLAIN_TRACE, 2, 1, 'kv.get', 599_990, 7, {
+                attributes: [text('kv.key', "plan's")],
+              }),
+              span(EVENT_TRACE, 4, null, 'GET /docs', 300_000, 20),
+              span(EVENT_TRACE, 5, 4, 'render', 299_995, 9, {
+                events: [
+                  {
+                    name: 'cache.miss',
+                    timeUnixNano: nanos(now - 299_990),
+                    attributes: [text('tier', 'edge')],
+                  },
+                ],
+              }),
+            ],
+          },
+        ],
+      },
+      {
+        resource: { attributes: [text('service.name', 'acme-worker')] },
+        scopeSpans: [{ spans: [span(PLAIN_TRACE, 3, 2, 'queue.send', 599_985, 3)] }],
+      },
+    ],
+  };
+}
+
+/** Log records of two services at every level, some within the trace. */
+function otlpLogs(now: number) {
+  const record = (ago: number, severityNumber: number, body: object, extra: object = {}) => ({
+    timeUnixNano: nanos(now - ago),
+    observedTimeUnixNano: nanos(now - ago + 3),
+    severityNumber,
+    body,
+    ...extra,
+  });
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [text('service.name', 'acme'), text('host.name', 'edge-1')] },
+        scopeLogs: [
+          {
+            logRecords: [
+              record(50 * 60_000, 1, { stringValue: 'tick' }),
+              record(40 * 60_000, 5, { stringValue: 'cache miss for /pricing' }),
+              record(30 * 60_000, 9, { stringValue: 'order placed' }, { traceId: PLAIN_TRACE }),
+              record(20 * 60_000, 13, { stringValue: "slow query: it's 900 ms" }),
+              record(
+                10 * 60_000,
+                17,
+                { stringValue: 'Payment FAILED for order 7' },
+                {
+                  traceId: PLAIN_TRACE,
+                  spanId: hex(2, 16),
+                  attributes: [text('order.id', '7'), { key: 'attempt', value: { intValue: '3' } }],
+                },
+              ),
+              record(5 * 60_000, 21, {
+                kvlistValue: { values: [text('msg', 'out of memory')] },
+              }),
+              // Three hours ago: outside the ranges the reads ask for.
+              record(180 * 60_000, 17, { stringValue: 'an older failure' }),
+            ],
+          },
+        ],
+      },
+      {
+        resource: { attributes: [text('service.name', 'acme-worker')] },
+        scopeLogs: [
+          {
+            logRecords: [
+              record(9 * 60_000, 9, { stringValue: 'payment retried' }, { traceId: PLAIN_TRACE }),
+              record(8 * 60_000, 14, { stringValue: 'payment queue is long' }),
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
 const READS: [string, string, unknown?][] = [
+  // Telemetry: log search, and a trace by id (from D1 on one side, from the lake on the other).
+  ['GET', '/api/logs?project=acme&from=-2h'],
+  ['GET', '/api/logs?project=acme&from=-2h&severity=warn'],
+  ['GET', '/api/logs?project=acme&from=-2h&service=acme-worker&q=PAYMENT'],
+  ['GET', "/api/logs?project=acme&from=-2h&q=it's%20900"],
+  ['GET', `/api/logs?project=acme&from=-2h&trace_id=${PLAIN_TRACE}&limit=2`],
+  ['GET', '/api/logs?project=acme&from=-25m&to=-6m&severity=info&service=acme'],
+  ['GET', '/api/logs?project=acme&from=-4h&to=-2h'],
+  ['GET', `/api/observability/traces/${PLAIN_TRACE}?project=acme`],
+  ['GET', `/api/observability/traces/${PLAIN_TRACE}?project=acme&from=-20m&to=-5m`],
   // Group analytics: counted by company instead of person.
   [
     'POST',
@@ -677,6 +818,20 @@ function conformance(name: string, split: boolean) {
             table: `${table}_v2`,
             fields: lakeFields(table, 2, V2),
           });
+      // The telemetry tables: at version 1, or only at version 2 when the deployment opted in to
+      // telemetry after the schema change (it then has `spans_v2` and no `spans`).
+      const telemetryTable = (table: TelemetryTable) => lakeTableName(table, split ? 2 : 1);
+      for (const table of TELEMETRY_TABLES)
+        await df.request({
+          op: 'schema',
+          table: telemetryTable(table),
+          fields: LAKE_TABLES[table].fields,
+        });
+      const telemetryStream = (table: TelemetryTable) => ({
+        send: async (rows: object[]) => {
+          await df.request({ op: 'write', table: telemetryTable(table), rows });
+        },
+      });
       const sent = { events: 0, identities: 0 };
       const stream = (table: 'events' | 'identities') => ({
         send: async (rows: object[]) => {
@@ -696,18 +851,26 @@ function conformance(name: string, split: boolean) {
         return Response.json(reply, { status: reply.success ? 200 : 400 });
       }) as typeof fetch;
 
-      d1 = testApp();
+      // D1 keeps every log record and every trace here, so it has what the lake has.
+      d1 = testApp({ GLASS_LOG_MIN_SEVERITY: 'trace' });
       lake = testApp(
         {
           GLASS_STORE: 'lake',
           EVENTS_STREAM: stream('events'),
           IDENTITIES_STREAM: stream('identities'),
+          SPANS_STREAM: telemetryStream('spans'),
+          LOGS_STREAM: telemetryStream('logs'),
+          // No sample: D1 keeps none of these traces, so they are read from the lake.
+          GLASS_SPAN_SAMPLE_RATE: '0',
           CF_ACCOUNT_ID: 'acct',
           LAKE_BUCKET: 'lake',
           CF_API_TOKEN: 'tok',
-          ...(split ? { LAKE_VERSIONS: '1,2' } : {}),
+          ...(split ? { LAKE_VERSIONS: '1,2', LAKE_TELEMETRY_VERSIONS: '2' } : {}),
         },
-        { createStore: (e) => new LakeStore(e, basin, split ? V2 : []) },
+        {
+          createStore: (e) => new LakeStore(e, basin, split ? V2 : []),
+          createTelemetry: (e) => telemetryStores(e, basin),
+        },
       );
       stores = new Map<TestApp, EventStore>([
         [d1, new D1Store(d1.db)],
@@ -808,6 +971,16 @@ function conformance(name: string, split: boolean) {
         });
         // Batches as the SDK sends them, so identities resolve in the same order in both stores.
         for (let i = 0; i < events.length; i += 25) await app.ingest(events.slice(i, i + 25));
+        for (const [path, body] of [
+          ['/otlp/v1/traces', otlpTraces(Date.now())],
+          ['/otlp/v1/logs', otlpLogs(Date.now())],
+        ] as const) {
+          const res = await app.call('POST', path, {
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          });
+          assert.equal(res.status, 200, await res.clone().text());
+        }
       }
     });
 
@@ -829,6 +1002,67 @@ function conformance(name: string, split: boolean) {
         assert.deepEqual(normalise(b), normalise(a));
       });
     }
+
+    it('compares telemetry that is really there, read from each store', async () => {
+      const logs = (app: TestApp) => app.json<LogsResult>('GET', '/api/logs?project=acme&from=-2h');
+      const [fromD1, fromLake] = await Promise.all([logs(d1), logs(lake)]);
+      assert.equal(fromD1.store, 'd1');
+      assert.equal(fromLake.store, 'lake');
+      assert.equal(fromLake.logs.length, 8);
+      assert.equal(fromLake.logs[0]!.body, '{"msg":"out of memory"}');
+      // The lake app's D1 holds only warn and above: the rest can only have come from the lake.
+      assert.equal(Number(lake.db.sqlite.prepare('SELECT COUNT(*) AS n FROM logs').get()!.n), 5);
+      const trace = (app: TestApp) =>
+        app.json<TraceResult>('GET', `/api/observability/traces/${PLAIN_TRACE}?project=acme`);
+      const [d1Trace, lakeTrace] = await Promise.all([trace(d1), trace(lake)]);
+      assert.equal(d1Trace.store, 'd1');
+      assert.equal(lakeTrace.store, 'lake');
+      assert.deepEqual(
+        lakeTrace.spans.map((s) => [s.name, s.service, s.depth, s.durationMs]),
+        [
+          ['GET /pricing', 'acme', 0, 42],
+          ['kv.get', 'acme', 1, 7],
+          ['queue.send', 'acme-worker', 2, 3],
+        ],
+      );
+      assert.equal(Number(lake.db.sqlite.prepare('SELECT COUNT(*) AS n FROM spans').get()!.n), 0);
+    });
+
+    it('returns span events from the lake, and says which range it searched for a trace', async () => {
+      const found = await lake.json<TraceResult>(
+        'GET',
+        `/api/observability/traces/${EVENT_TRACE}?project=acme`,
+      );
+      assert.equal(found.store, 'lake');
+      assert.deepEqual(
+        found.spans.map((s) => [s.name, s.events ?? null]),
+        [
+          ['GET /docs', null],
+          [
+            'render',
+            [{ name: 'cache.miss', ts_ms: Date.now() - 299_990, attributes: { tier: 'edge' } }],
+          ],
+        ],
+      );
+      // A range the trace did not run in, further than the hour allowed either side.
+      const missing = await lake.call(
+        'GET',
+        `/api/observability/traces/${EVENT_TRACE}?project=acme&from=-9d&to=-8d`,
+      );
+      assert.equal(missing.status, 404);
+      const { hint } = (await missing.json()) as { hint: string };
+      assert.match(
+        hint,
+        /^The lake was searched for spans starting between 2026-10-27T14:30.* and 2026-10-28T16:30/,
+      );
+      // Another project has no such trace.
+      await lake.json('POST', '/api/projects', { body: { id: 'other' } }).catch(() => undefined);
+      const elsewhere = await lake.call(
+        'GET',
+        `/api/observability/traces/${EVENT_TRACE}?project=other`,
+      );
+      assert.equal(elsewhere.status, 404);
+    });
 
     it('compares revenue that is really there', async () => {
       const r = await d1.json<{ totals: { net: number; mrr: number; customers: number } }>(

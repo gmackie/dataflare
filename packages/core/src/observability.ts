@@ -25,6 +25,14 @@ export interface TraceSummary {
   errors: number;
 }
 
+/** Something that happened during a span, e.g. an exception: OTLP's span event. */
+export interface SpanEvent {
+  name: string;
+  /** When, in epoch milliseconds. */
+  ts_ms: number;
+  attributes: Record<string, string | number | boolean>;
+}
+
 export interface Span {
   spanId: string;
   parentId: string | null;
@@ -35,6 +43,8 @@ export interface Span {
   durationMs: number;
   status: SpanStatus;
   attributes: Record<string, string | number | boolean>;
+  /** The span's events, when the trace was read from the lake (D1 keeps only the first exception, as attributes). */
+  events?: SpanEvent[];
 }
 
 /** A span placed in its trace: `depth` 0 is a root, children follow their parent. */
@@ -67,12 +77,22 @@ export interface ObservabilityResult {
   warning?: string;
   /** OTLP (e.g. Effect) request metrics, endpoints and traces, when the site sends any. */
   app?: AppTelemetry;
+  /** Log records received over OTLP in the range, counted at ingest (every record, stored or not). */
+  logs?: LogTotals;
+}
+
+/** Log records by severity. Every level is present, 0 when there were none. */
+export interface LogTotals {
+  total: number;
+  bySeverity: Record<'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal', number>;
 }
 
 export interface TraceResult {
   kind: 'trace';
   project: string;
   source: TelemetrySource;
+  /** For OTLP traces, where the spans were read: the D1 copy or the lake (every span). */
+  store?: 'd1' | 'lake';
   traceId: string;
   start: number;
   durationMs: number;

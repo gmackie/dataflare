@@ -161,10 +161,14 @@ export async function apiRouter(
           'Every project side by side: visitors, pageviews and trend vs the previous period',
         'GET /api/observability?project=&from=-24h':
           "The site's Worker: requests, failures, median/p99 latency and recent traces (Cloudflare Workers Observability, else OTLP spans)",
-        'GET /api/observability/traces/:id?project=':
-          'Every span of one trace, parents before children',
+        'GET /api/observability/traces/:id?project=&from=&to=':
+          'Every span of one trace, parents before children. With the telemetry lake any trace can be opened: pass from and to around when it ran (default: the last 3 days)',
+        'GET /api/logs?project=&service=&severity=&trace_id=&q=&from=-1h&to=&limit=':
+          'Log records sent over OTLP, newest first. severity is the least severe level returned; q is text in the body',
         'POST /otlp/v1/traces':
           'OTLP/HTTP JSON trace export (server key; X-Dataflare-Project header picks the project)',
+        'POST /otlp/v1/logs':
+          'OTLP/HTTP JSON log export (server key; X-Dataflare-Project header picks the project)',
         'GET /api/traffic?from=-30d':
           'Pageviews and ranked paths across all sites. Pass project for one site or path for its contributors.',
         'GET /api/traffic/breakdown?from=-30d':
@@ -591,6 +595,7 @@ export async function apiRouter(
   r.get('/api/observability/traces/:id', async ({ url, params: p }) =>
     json(await service.trace({ ...params(url), trace_id: p.id })),
   );
+  r.get('/api/logs', async ({ url }) => json(await service.logs(params(url))));
   r.post('/api/query', async () => {
     const { kind, ...spec } = await body();
     return json(await service.runInsight(String(kind ?? ''), spec));

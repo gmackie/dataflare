@@ -7,7 +7,7 @@ import {
   type ObservabilityResult,
   type TraceResult,
 } from '@dataflare/core/observability';
-import { endpointName, sampled } from '../src/observability/otlp.ts';
+import { endpointName, sampled } from '../src/stores/telemetry-d1.ts';
 import { testApp } from './harness.ts';
 
 const NOW = Date.now();

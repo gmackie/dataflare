@@ -40,6 +40,7 @@ ${color.bold('Set up')}
     --no-route                     Remove the route set by an earlier init
     --retention-days <n>           Delete events older than n days (default: keep)
     --lake                         Store events in Iceberg on R2 (Pipelines + Basin SQL)
+    --telemetry-lake               Also store spans and logs in Iceberg (requires lake mode)
     --eu                           Keep data in the EU jurisdiction
     --no-replay                    Skip session replay storage
     --no-agent-files               Don't write AGENTS.md, SKILL.md or .mcp.json
@@ -179,6 +180,7 @@ const BOOLEAN_OPTIONS = [
   'json',
   'events',
   'lake',
+  'telemetry-lake',
   'eu',
   'no-replay',
   'no-route',
@@ -223,6 +225,7 @@ const runInit = ({ flags }: Invocation) =>
     // Given and not empty: 0 is a valid answer (keep events forever).
     retentionDays: flags['retention-days'] ? Number(flags['retention-days']) : undefined,
     lake: yes(flags.lake),
+    telemetryLake: yes(flags['telemetry-lake']),
     eu: yes(flags.eu),
     replay: no(flags['no-replay']),
     agentFiles: no(flags['no-agent-files']),

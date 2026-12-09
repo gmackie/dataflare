@@ -70,7 +70,7 @@ What's kept:
   metrics: requests, failures and a latency histogram per root span name, in 5-minute buckets.
   Ids in names (`/orders/123`) fold to `:id`.
 - **Whole traces** are stored when any span failed, a request took at least `GLASS_SPAN_SLOW_MS`
-  (default 1000), or the trace id falls in the `GLASS_SPAN_SAMPLE_RATE` sample (default 1, all;
+  (default 1000), or the trace id falls in the `GLASS_SPAN_SAMPLE_RATE` sample (default 1 without a span lake and 0.01 with it;
   observe.gmac.io keeps 1%). The same traces are sampled in every batch.
 - **Failures:** the span status message and the first `exception` event (`exception.type`,
   `exception.message`, `exception.stacktrace`, up to 3,000 characters). That's where Effect records
@@ -80,3 +80,14 @@ Both are kept for 14 days (`GLASS_SPAN_RETENTION_DAYS`). The response's `app` ho
 (services, totals, top endpoints and stored traces). When a site has no Cloudflare Worker, the
 OTLP numbers are the site's numbers. Requests carry at most 5,000 spans, plain or gzipped. Protobuf isn't
 supported: the endpoint answers 415.
+
+A lake deployment can opt in to Iceberg storage for OTLP spans and logs with
+`dataflare init --lake --telemetry-lake`. This provisions separate streams for
+both signals and preserves the bindings on later runs. The daily lake
+maintenance job applies the configured lake retention to these tables.
+
+`GLASS_SPAN_KEEP_PER_ENDPOINT` caps the additional D1 traces kept for each
+project, service, endpoint and five-minute bucket. Slow and failed traces have
+separate budgets, and randomly sampled traces are retained independently. The
+default is 20 when the span stream is bound, and Observe sets 20 explicitly.
+Every request still counts in the D1 rollups, including slow requests.

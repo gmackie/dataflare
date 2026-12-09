@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lakeTableName } from '@dataflare/core/lake';
 import { CI_WORKFLOW_PATH, inCi } from '../ci.ts';
+import { enabledTelemetryTables } from '../cloudflare/provision.ts';
 import { createWrangler, must, parseJsonOutput, type Wrangler } from '../cloudflare/wrangler.ts';
 import { glassDir, loadConfig, projectRoot, UsageError } from '../config.ts';
 import { line, ok, printJson, skip } from '../output.ts';
@@ -188,6 +189,7 @@ export async function lakeMaintain(
         (config.lake?.versions ?? [1]).map((v) => lakeTableName(table, v)),
       ]),
     ),
+    telemetry_tables: enabledTelemetryTables(config.lake).map((table) => lakeTableName(table, 1)),
     deletions: personDeletions(pending),
     group_deletions: groupDeletions(pending),
     retention_cutoff_ms: cutoff,

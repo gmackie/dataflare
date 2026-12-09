@@ -3,20 +3,20 @@
   "coverage": {
     "tolerance": 0.1,
     "lines": {
-      "total": 59.27,
-      "cli": 83.52,
-      "core": 98.15,
+      "total": 60.65,
+      "cli": 83.59,
+      "core": 98.22,
       "dashboard": 0,
       "native": 99.14,
       "node": 95.85,
       "web": 3.73,
-      "worker": 96.48
+      "worker": 96.8
     }
   },
   "complexity": {
     "threshold": 15,
     "functions": {
-      "packages/cli/src/cloudflare/provision.ts:ensureLake": 23,
+      "packages/cli/src/cloudflare/provision.ts:ensureLake": 16,
       "packages/cli/src/commands/data.ts:events": 16,
       "packages/cli/src/commands/data.ts:replays": 27,
       "packages/cli/src/commands/flags.ts:experiments": 27,

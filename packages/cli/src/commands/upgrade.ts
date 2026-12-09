@@ -23,6 +23,7 @@ import {
 import { call } from '../client.ts';
 import {
   deploy,
+  enabledTelemetryTables,
   ensureBucket,
   ensureLake,
   ensureQueues,
@@ -235,6 +236,7 @@ export async function upgrade(options: UpgradeOptions, deps: UpgradeDeps = {}): 
         list: pipelinesLister(deps.fetcher ?? fetch, { token, accountId: config.accountId }),
         version: lakeVersion,
         changes: deps.lakeChanges,
+        telemetry: enabledTelemetryTables(config.lake).length > 0,
       },
       report,
     );

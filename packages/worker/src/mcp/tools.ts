@@ -94,7 +94,7 @@ const ALL_TOOLS: ToolDefinition[] = [
     name: 'worker_health',
     title: 'Worker health',
     description:
-      "Health of the service behind one site: requests, failures by outcome, median and p99 latency, and the latest traces. Reads the Cloudflare Worker serving the site's domains (Workers Observability, last 7 days), else OTLP spans sent to this Worker. app adds OTLP (e.g. Effect) request metrics per endpoint and stored traces (failures, slow requests and a sample), with exception type, message and stack on failed spans. source is null when neither has data; setup then says how to connect one. Open a trace with get_trace.",
+      "Health of the service behind one site: requests, failures by outcome, median and p99 latency, and the latest traces. Reads the Cloudflare Worker serving the site's domains (Workers Observability, last 7 days), else OTLP spans sent to this Worker. app adds OTLP (e.g. Effect) request metrics per endpoint and stored traces (failures, slow requests and a sample), with exception type, message and stack on failed spans. logs counts the log records received over OTLP by severity. source is null when neither has data; setup then says how to connect one. Open a trace with get_trace and read log records with search_logs.",
     input: inputs.observability,
     scope: 'read',
     run: (s, a) => s.observability(a),
@@ -103,10 +103,19 @@ const ALL_TOOLS: ToolDefinition[] = [
     name: 'get_trace',
     title: 'Get trace',
     description:
-      'Every span of one trace from worker_health, parents before children, with depth, duration, status and key attributes (HTTP status, URL, DB statement). Use it to find the slow or failing step of a request.',
+      'Every span of one trace, parents before children, with depth, duration, status and key attributes (HTTP status, URL, DB statement). Use it to find the slow or failing step of a request. Takes a trace id from worker_health or from a log record. store says where the spans were read: "d1" (failures, slow requests and a sample) or "lake" (every span, with span events, on deployments with the telemetry lake). The lake is searched over the last 3 days unless from and to say when the trace ran.',
     input: inputs.trace,
     scope: 'read',
     run: (s, a) => s.trace(a),
+  },
+  {
+    name: 'search_logs',
+    title: 'Search logs',
+    description:
+      'Log records a site\'s services sent over OTLP, newest first: time, severity, body, service, trace and span ids, attributes. Filter by service, minimum severity ("warn" returns warn, error and fatal), trace_id, and q (text in the body, any case). Default range: the last hour; at most 31 days and 200 records per call. store and freshness say where the records were read and what that store holds: the lake has every record about two minutes after it arrives; D1 has recent ones at or above a minimum severity. Open a record\'s trace with get_trace.',
+    input: inputs.logs,
+    scope: 'read',
+    run: (s, a) => s.logs(a),
   },
   {
     name: 'pageview_traffic',

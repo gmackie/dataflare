@@ -22,9 +22,11 @@
     "LAKE_BUCKET": "dataflare-observe-data",
     "LAKE_NAMESPACE": "glass",
     "LAKE_VERSIONS": "1",
+    "LAKE_TELEMETRY_VERSIONS": "1",
     "CF_ACCOUNT_ID": "c07a7e704db1808e1fff91bed2b1cd49",
     "GLASS_RETENTION_DAYS": "365",
-    "GLASS_SPAN_SAMPLE_RATE": "0.01"
+    "GLASS_SPAN_SAMPLE_RATE": "0.01",
+    "GLASS_SPAN_KEEP_PER_ENDPOINT": "20"
   },
   // Every five minutes, as `dataflare init` sets it: scheduled flag changes, alerts and exports;
   // hourly housekeeping runs on one tick an hour (DATFLR-30).
@@ -47,6 +49,14 @@
     {
       "binding": "IDENTITIES_STREAM",
       "stream": "fcf827f3d3e74ae0be8bbd789ffea53e"
+    },
+    {
+      "binding": "SPANS_STREAM",
+      "stream": "e14f7fa576e34f6ca7b1bed6401e9427"
+    },
+    {
+      "binding": "LOGS_STREAM",
+      "stream": "15e1c9cff73c43b5acc7b203d47752c2"
     }
   ],
   // Destination delivery (0.9). The queues were created by `dataflare init` on 2026-11-24 (DATFLR-30).

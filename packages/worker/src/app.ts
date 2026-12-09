@@ -6,6 +6,7 @@
  *   /app              the dashboard (and /app/api/* for Access sessions)
  *   /api/*            JSON API (API key)
  *   /mcp              MCP server (API key)
+ *   /otlp/v1/*        OTLP/HTTP traces and logs (server key)
  *   /llms.txt         agent instructions for this deployment
  *   /health           status
  *
@@ -25,7 +26,8 @@ import { CORS_HEADERS, errorResponse, HttpError, json } from './http.ts';
 import { handleIngest } from './ingest.ts';
 import { llmsTxt } from './llms.ts';
 import { handleMcp } from './mcp/server.ts';
-import { handleOtlpTraces } from './observability/otlp.ts';
+import { handleOtlpLogs } from './observability/logs.ts';
+import { handleOtlpTraces, type OtlpIngest } from './observability/otlp.ts';
 import { PROJECT_ID } from './projects.ts';
 import { handleReplayChunk } from './replays.ts';
 import { reportImage, unsubscribe } from './reports.ts';
@@ -33,7 +35,8 @@ import { handleStripeWebhook } from './revenue.ts';
 import { GlassService } from './service.ts';
 import { D1Store } from './stores/d1.ts';
 import { LakeStore } from './stores/lake.ts';
-import type { EventStore } from './stores/types.ts';
+import { telemetryStores } from './stores/telemetry.ts';
+import type { EventStore, TelemetryStores } from './stores/types.ts';
 import { keyActor } from './student-mode.ts';
 
 export const MOUNT_PREFIX = '/_glass';
@@ -42,6 +45,8 @@ export interface AppOptions {
   assets: Assets;
   /** Override store creation (tests). */
   createStore?: (env: Env) => EventStore;
+  /** Override where spans and log records go (tests). */
+  createTelemetry?: (env: Env) => TelemetryStores;
   now?: () => number;
 }
 
@@ -96,6 +101,7 @@ interface RequestContext {
   /** The public URL of this deployment, for links. */
   base: string;
   store: EventStore;
+  telemetry: TelemetryStores;
   service: GlassService;
   now: number;
   options: AppOptions;
@@ -115,6 +121,7 @@ function requestContext(
     ? trimTrailingSlashes(env.GLASS_PUBLIC_URL)
     : `${url.origin}${prefix}`;
   const store = makeStore(env);
+  const telemetry = (options.createTelemetry ?? telemetryStores)(env);
   return {
     request,
     env,
@@ -124,7 +131,8 @@ function requestContext(
     path: url.pathname.slice(prefix.length) || '/',
     base,
     store,
-    service: new GlassService(env, store, base),
+    telemetry,
+    service: new GlassService(env, store, base, telemetry),
     now: options.now?.() ?? Date.now(),
     options,
   };
@@ -188,7 +196,7 @@ const ROUTES: Record<string, Route> = {
     }),
   '/otlp/v1/traces': post(async (c) => {
     await requireScope(c.request, c.env, 'server');
-    const result = await handleOtlpTraces(c.request, c.env);
+    const result = await handleOtlpTraces(c.request, c.env, c.telemetry.spans);
     // OTLP's partial success: spans of services that aren't a project here were dropped.
     return withCors(
       json({
@@ -201,6 +209,12 @@ const ROUTES: Record<string, Route> = {
       }),
     );
   }),
+  '/otlp/v1/logs': post(async (c) => {
+    await requireScope(c.request, c.env, 'server');
+    return withCors(
+      json(logsResponse(await handleOtlpLogs(c.request, c.env, c.telemetry.logs, c.now))),
+    );
+  }),
   '/mcp': async (c) => {
     const scope = await requireScope(c.request, c.env, 'read');
     const actorName = c.request.headers.get('X-Glass-Actor')?.slice(0, 60);
@@ -209,6 +223,20 @@ const ROUTES: Record<string, Route> = {
     return withCors(await handleMcp(c.request, c.service, scope));
   },
 };
+
+/**
+ * OTLP's answer to a logs export: `{}` when every record was taken (what Cloudflare's test
+ * export expects), else how many records of services that aren't a project here were dropped.
+ */
+function logsResponse(result: OtlpIngest) {
+  if (result.rejected === 0) return {};
+  return {
+    partialSuccess: {
+      rejectedLogRecords: result.rejected,
+      errorMessage: 'Log records of services that map to no project were dropped.',
+    },
+  };
+}
 
 /** The Workers Cache API, when there is one (not in Node). */
 const edgeCache = () => (globalThis as { caches?: { default?: Cache } }).caches?.default;

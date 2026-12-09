@@ -1,6 +1,9 @@
 /**
  * The health of the service behind a site: Cloudflare Workers Observability first, OTLP
  * spans stored on this Worker as the fallback.
+ *
+ * A trace is looked for in D1 first (failures, slow requests and the sample, at once), then in
+ * the lake when the deployment has the telemetry lake (every span), then at Cloudflare.
  */
 
 import {
@@ -13,14 +16,17 @@ import {
   type TraceResult,
   traceExtent,
 } from '@dataflare/core/observability';
+import { spansFromRows, traceSpansSql, traceWindow } from '@dataflare/core/telemetry';
 import { iso } from '@dataflare/core/time';
 import type { Env } from '../env.ts';
 import { HttpError } from '../http.ts';
+import type { TelemetryStore } from '../stores/types.ts';
 import { CLOUDFLARE_RETENTION_MS, CloudflareTelemetry, type WorkerRef } from './cloudflare.ts';
+import { logTotals } from './logs.ts';
 import { appTelemetry, otlpEndpoints, otlpTrace } from './otlp.ts';
 
 const OBSERVABILITY_SETUP =
-  "Cloudflare: set CF_OBSERVABILITY_TOKEN (Workers Observability Write, Workers Scripts Read) and CF_OBSERVABILITY_ACCOUNTS on this Worker, and turn on observability traces in the site Worker's wrangler config. Anything else: send OTLP/HTTP JSON traces to <this Worker>/otlp/v1/traces with the server key; spans go to the project named by X-Dataflare-Project, the dataflare.project resource attribute, the project's services setting, or a service.name equal to the project id.";
+  "Cloudflare: set CF_OBSERVABILITY_TOKEN (Workers Observability Write, Workers Scripts Read) and CF_OBSERVABILITY_ACCOUNTS on this Worker, and turn on observability traces in the site Worker's wrangler config. Anything else: send OTLP/HTTP JSON traces to <this Worker>/otlp/v1/traces (and logs to /otlp/v1/logs) with the server key; spans go to the project named by X-Dataflare-Project, the dataflare.project resource attribute, the project's services setting, or a service.name equal to the project id.";
 
 interface Scope {
   env: Env;
@@ -115,7 +121,7 @@ function fromApp(scope: Scope, app: AppTelemetry | null, warning?: string) {
  * The site's Cloudflare Worker numbers when there is a Worker, else its OTLP numbers; with the
  * OTLP (e.g. Effect) endpoints and traces attached as `app` either way.
  */
-export async function siteObservability(scope: Scope): Promise<ObservabilityResult> {
+async function workerNumbers(scope: Scope): Promise<ObservabilityResult> {
   const cf = CloudflareTelemetry.fromEnv(scope.env);
   const appPromise = appTelemetry(scope.env.DB, scope.project, scope.from, scope.to);
   let warning: string | undefined;
@@ -131,28 +137,98 @@ export async function siteObservability(scope: Scope): Promise<ObservabilityResu
   return fromApp(scope, await appPromise, warning);
 }
 
-export async function siteTrace(scope: Scope & { traceId: string }): Promise<TraceResult> {
-  const stored = await otlpTrace(scope.env.DB, scope.project, scope.traceId);
-  if (stored) return stored;
+/** The site's numbers, with the log records it sent over OTLP in the range, by severity. */
+export async function siteObservability(scope: Scope): Promise<ObservabilityResult> {
+  const [numbers, logs] = await Promise.all([
+    workerNumbers(scope),
+    logTotals(scope.env.DB, scope.project, scope.from, scope.to),
+  ]);
+  return { ...numbers, logs };
+}
+
+export interface TraceLookup extends Scope {
+  traceId: string;
+  /** Where every span is, when the deployment has the telemetry lake. */
+  lake: TelemetryStore | null;
+  /** The range the lake is searched over (spans starting an hour either side are included). */
+  lakeRange: { from: number; to: number };
+}
+
+/** The trace from the lake, or null when no span of it started in the range. */
+async function lakeTrace(lookup: TraceLookup): Promise<TraceResult | null> {
+  if (!lookup.lake) return null;
+  const { project, traceId } = lookup;
+  const rows = await lookup.lake.query(
+    traceSpansSql(lookup.lake.dialect, { project, traceId, ...lookup.lakeRange }),
+  );
+  if (rows.length === 0) return null;
+  const spans = spansFromRows(rows);
+  return {
+    kind: 'trace',
+    project,
+    source: 'otlp',
+    store: 'lake',
+    traceId,
+    ...traceExtent(spans),
+    spans: placeSpans(spans),
+  };
+}
+
+async function cloudflareTrace(scope: TraceLookup): Promise<TraceResult | null> {
   const cf = CloudflareTelemetry.fromEnv(scope.env);
   const worker = await cloudflareWorker(cf, scope);
-  if (cf && worker) {
-    const from = Math.max(scope.from, scope.to - CLOUDFLARE_RETENTION_MS);
-    const spans = await cf.trace(worker.account, scope.traceId, from, scope.to);
-    if (spans.length)
-      return {
-        kind: 'trace',
-        project: scope.project,
-        source: 'cloudflare',
-        traceId: scope.traceId,
-        ...traceExtent(spans),
-        spans: placeSpans(spans),
-      };
-  }
+  if (!cf || !worker) return null;
+  const from = Math.max(scope.from, scope.to - CLOUDFLARE_RETENTION_MS);
+  const spans = await cf.trace(worker.account, scope.traceId, from, scope.to);
+  if (spans.length === 0) return null;
+  return {
+    kind: 'trace',
+    project: scope.project,
+    source: 'cloudflare',
+    traceId: scope.traceId,
+    ...traceExtent(spans),
+    spans: placeSpans(spans),
+  };
+}
+
+/** Where to look next for a trace that wasn't found. */
+function traceHint(lookup: TraceLookup, cloudflareError: unknown): string {
+  const listed = 'List current ones with GET /api/observability.';
+  if (!lookup.lake)
+    return `Traces expire: Cloudflare keeps a week, OTLP spans GLASS_SPAN_RETENTION_DAYS (14). ${listed}`;
+  const window = traceWindow(lookup.lakeRange);
+  const cloudflare =
+    cloudflareError instanceof Error
+      ? ` Cloudflare was not searched: ${cloudflareError.message}.`
+      : '';
+  return `The lake was searched for spans starting between ${iso(window.from)} and ${iso(window.to)}; pass from and to (around when the trace ran) to search another time. A span reaches the lake about two minutes after it is sent.${cloudflare} ${listed}`;
+}
+
+/** A lookup's answer or its failure, so one source failing doesn't hide what the next has. */
+const settled = <T>(promise: Promise<T>) =>
+  promise.then(
+    (value) => ({ value, error: undefined }),
+    (error: unknown) => ({ value: null, error }),
+  );
+
+/**
+ * One trace: from D1 when it is there (at once), else from the lake (every span, a second or
+ * more), else from Cloudflare.
+ */
+export async function siteTrace(lookup: TraceLookup): Promise<TraceResult> {
+  const stored = await otlpTrace(lookup.env.DB, lookup.project, lookup.traceId);
+  if (stored) return stored;
+  const lake = await settled(lakeTrace(lookup));
+  if (lake.value) return lake.value;
+  const cloudflare = await settled(cloudflareTrace(lookup));
+  if (cloudflare.value) return cloudflare.value;
+  // A lake that can't be read is the answer, rather than "no such trace".
+  const failure = lake.error ?? (lookup.lake ? undefined : cloudflare.error);
+  if (failure) throw failure;
   throw new HttpError(
     404,
-    `No trace ${scope.traceId} for ${scope.project}`,
-    'Traces expire: Cloudflare keeps a week, OTLP spans GLASS_SPAN_RETENTION_DAYS (14). List current ones with GET /api/observability.',
+    `No trace ${lookup.traceId} for ${lookup.project}`,
+    traceHint(lookup, cloudflare.error),
   );
 }
 

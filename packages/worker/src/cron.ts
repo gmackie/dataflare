@@ -17,7 +17,7 @@ import { refreshFlagCohorts } from './cohorts.ts';
 import type { Env } from './env.ts';
 import { resumeErasures } from './erasure.ts';
 import { applyDueSchedules, listFlags } from './flags.ts';
-import { expireSpans } from './observability/otlp.ts';
+import { expireTelemetry } from './observability/retention.ts';
 import { listProjects } from './projects.ts';
 import {
   deleteReplays,
@@ -53,8 +53,8 @@ export function isHourlyTick(cron: string | undefined, now: number): boolean {
 export type FrequentTask = (env: Env, store: EventStore, now: number) => Promise<number>;
 export const FREQUENT_TASKS: { name: string; run: FrequentTask }[] = [
   { name: 'flagSchedules', run: async (env, _store, now) => applyDueSchedules(env.DB, now) },
-  // OTLP spans past GLASS_SPAN_RETENTION_DAYS, a slice per tick.
-  { name: 'spanRetention', run: async (env, _store, now) => expireSpans(env, now) },
+  // OTLP spans, log records and their rollups past retention, a slice per tick.
+  { name: 'spanRetention', run: async (env, _store, now) => expireTelemetry(env, now) },
   {
     // Dynamic cohorts that flags target, recomputed when an hour old (a few per tick).
     name: 'flagCohorts',

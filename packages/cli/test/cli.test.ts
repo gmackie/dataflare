@@ -357,6 +357,35 @@ describe('dataflare init', () => {
     assert.equal(worker.env.CF_API_TOKEN, 'cf-token', 'the query token is stored as a secret');
   });
 
+  it('adds telemetry streams only after opting in and preserves them on rerun', async () => {
+    const root = tempProject();
+    const fake = fakeWrangler(worker);
+    const deps = {
+      root,
+      wrangler: () => fake.wrangler,
+      fetcher: fetcherFor(worker, fake.state),
+      bundleDir: BUNDLE,
+      pollMs: 1,
+    };
+    const options = { token: 'cf-token', lake: true, json: true };
+    const configPath = join(root, '.glass', 'config.json');
+    const streams = () => JSON.parse(readFileSync(configPath, 'utf8')).lake.streams;
+    await init(options, deps);
+    assert.deepEqual(Object.keys(streams()).sort(), ['events', 'identities']);
+    await init({ ...options, telemetryLake: true }, deps);
+    const enabled = streams();
+    assert.ok(enabled.spans);
+    assert.ok(enabled.logs);
+    const config = JSON.parse(
+      readFileSync(join(root, '.glass', 'wrangler.jsonc'), 'utf8').replace(/^\/\/[^\n]*\n/, ''),
+    );
+    assert.equal(config.vars.LAKE_TELEMETRY_VERSIONS, '1');
+    assert.ok(config.pipelines.some((p: { binding: string }) => p.binding === 'SPANS_STREAM'));
+    assert.ok(config.pipelines.some((p: { binding: string }) => p.binding === 'LOGS_STREAM'));
+    await init(options, deps);
+    assert.deepEqual(streams(), enabled);
+  });
+
   it("creates its own Pipelines resources when another deployment's exist", async () => {
     const root = tempProject();
     const fake = fakeWrangler(worker);

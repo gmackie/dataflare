@@ -19,6 +19,7 @@ import { CI_WORKFLOW_PATH, ciNextSteps, writeCiWorkflow } from '../ci.ts';
 import { call } from '../client.ts';
 import {
   deploy,
+  enabledTelemetryTables,
   ensureBucket,
   ensureD1,
   ensureLake,
@@ -55,6 +56,7 @@ export interface InitOptions {
   project?: string;
   name?: string;
   lake?: boolean;
+  telemetryLake?: boolean;
   eu?: boolean;
   route?: string;
   /** Remove a route set by an earlier init. */
@@ -171,6 +173,19 @@ function refuseClientRepo(root: string): void {
   );
 }
 
+function telemetryLakeEnabled(
+  lake: boolean,
+  requested: boolean | undefined,
+  existing: GlassConfig['lake'] | undefined,
+) {
+  if (requested && !lake)
+    throw new UsageError(
+      '--telemetry-lake requires lake mode.',
+      'Run init with --lake --telemetry-lake.',
+    );
+  return Boolean(requested || enabledTelemetryTables(existing).length);
+}
+
 export async function init(options: InitOptions, deps: InitDeps = {}): Promise<void> {
   const root = deps.root ?? projectRoot();
   refuseClientRepo(root);
@@ -226,6 +241,7 @@ export async function init(options: InitOptions, deps: InitDeps = {}): Promise<v
   // (A shared default would make the second site redeploy, and re-route, the first site's Worker.)
   const name = options.name ?? existing?.name ?? `glass-${project}`;
   const lake = options.lake ?? existing?.store === 'lake';
+  const telemetry = telemetryLakeEnabled(lake, options.telemetryLake, existing?.lake);
   const eu = options.eu ?? existing?.eu ?? false;
   if (lake && eu)
     throw new UsageError(
@@ -307,6 +323,7 @@ export async function init(options: InitOptions, deps: InitDeps = {}): Promise<v
               dir,
               list: pipelinesLister(fetcher, { token, accountId: account.id }),
               version: lakeVersion,
+              telemetry,
             },
             report,
           )),

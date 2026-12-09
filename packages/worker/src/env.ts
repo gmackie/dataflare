@@ -120,6 +120,12 @@ export interface Env {
   /** Lake mode: Pipelines streams feeding Iceberg tables. */
   EVENTS_STREAM?: PipelineStream;
   IDENTITIES_STREAM?: PipelineStream;
+  /**
+   * The telemetry lake (`dataflare upgrade --telemetry`): every OTLP span and log record goes to
+   * these streams. Each is optional; without one, that signal stays in D1.
+   */
+  SPANS_STREAM?: PipelineStream;
+  LOGS_STREAM?: PipelineStream;
 
   /** "d1" (default) or "lake". */
   GLASS_STORE?: string;
@@ -151,6 +157,8 @@ export interface Env {
   LAKE_NAMESPACE?: string;
   /** Lake table versions queries read, e.g. "1,2" after a schema change (default "1"). */
   LAKE_VERSIONS?: string;
+  /** Versions of the `spans` and `logs` tables, when they differ from LAKE_VERSIONS. */
+  LAKE_TELEMETRY_VERSIONS?: string;
   CF_ACCOUNT_ID?: string;
   /** API token with Basin SQL Read (+ catalog read) for queries. */
   CF_API_TOKEN?: string;
@@ -168,6 +176,14 @@ export interface Env {
   GLASS_SPAN_SAMPLE_RATE?: string;
   /** OTLP requests at least this slow (ms) keep their whole trace. Default 1000. */
   GLASS_SPAN_SLOW_MS?: string;
+  /** D1 traces kept per endpoint, reason and five-minute bucket, outside the random sample. */
+  GLASS_SPAN_KEEP_PER_ENDPOINT?: string;
+  /** Without LOGS_STREAM: the least severe log level D1 stores (trace … fatal). Default info. */
+  GLASS_LOG_MIN_SEVERITY?: string;
+  /** Without LOGS_STREAM: delete log records older than this many days. Default 7. */
+  GLASS_LOG_RETENTION_DAYS?: string;
+  /** With LOGS_STREAM: days D1 keeps its copy of warn-and-above records. Default 3. */
+  GLASS_LOG_HOT_DAYS?: string;
 }
 
 /** Built bundles the Worker serves. Injected at build time; see scripts/build.ts. */

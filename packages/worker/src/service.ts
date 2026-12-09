@@ -100,6 +100,7 @@ import { propertyText } from '@dataflare/core/sql/filters';
 import { assertReadOnlySql } from '@dataflare/core/sql/guard';
 import { type Aggregation, eventsCte, num, text } from '@dataflare/core/sql/source';
 import { isMinors, studentPolicySchema } from '@dataflare/core/student-policy';
+import { LOG_SEARCH_MAX_DAYS, SEVERITIES, TRACE_SEARCH_DAYS } from '@dataflare/core/telemetry';
 import { DAY_MS, iso, parseTime, resolveRange, type TimeRange } from '@dataflare/core/time';
 import { applyTransformations, transformationSchema } from '@dataflare/core/transformations';
 import { estimateUsage } from '@dataflare/core/usage';
@@ -198,6 +199,7 @@ import {
 } from './issues.ts';
 import { fetchLatestVersion } from './latest.ts';
 import { siteHealth, siteObservability, siteTrace } from './observability/index.ts';
+import { searchLogs } from './observability/logs.ts';
 import {
   createProject,
   getProject,
@@ -228,7 +230,8 @@ import {
   saveSubscription,
 } from './reports.ts';
 import { connectStripe, disconnectStripe, storeRates, stripeStatus } from './revenue.ts';
-import type { EventStore } from './stores/types.ts';
+import { telemetryStores } from './stores/telemetry.ts';
+import type { EventStore, TelemetryStores } from './stores/types.ts';
 import {
   type AuditActor,
   getPolicy,
@@ -624,10 +627,35 @@ export const inputs = {
     trace_id: z
       .string()
       .regex(/^[0-9a-fA-F]{16,32}$/, 'A trace id is 32 hex characters.')
-      .describe('From the traces list of observability.'),
-    from: z.union([z.string(), z.number()]).optional(),
-    to: z.union([z.string(), z.number()]).optional(),
+      .describe('From the traces list of observability, or the trace_id of a log record.'),
+    from: z
+      .union([z.string(), z.number()])
+      .optional()
+      .describe(
+        `Around when the trace ran: epoch milliseconds, an ISO date or "-7d". Default: Cloudflare is searched over the last day and the lake over the last ${TRACE_SEARCH_DAYS} days.`,
+      ),
+    to: z.union([z.string(), z.number()]).optional().describe('Default now.'),
     service: z.string().min(1).max(100).optional(),
+  }),
+  logs: z.object({
+    project,
+    service: z.string().min(1).max(200).optional().describe('The service.name that logged.'),
+    severity: z
+      .enum(SEVERITIES)
+      .optional()
+      .describe('The least severe level to return, e.g. "warn" for warn, error and fatal.'),
+    trace_id: z
+      .string()
+      .regex(/^[0-9a-fA-F]{32}$/, 'A trace id is 32 hex characters.')
+      .optional()
+      .describe('Only records written during this trace.'),
+    q: z.string().min(1).max(200).optional().describe('Text the body contains, in any case.'),
+    from: z
+      .union([z.string(), z.number()])
+      .optional()
+      .describe(`Start, e.g. "-6h". Default -1h. At most ${LOG_SEARCH_MAX_DAYS} days before to.`),
+    to: z.union([z.string(), z.number()]).optional().describe('Default now.'),
+    limit: z.number().int().min(1).max(200).optional().describe('Default 100.'),
   }),
   product: z.object({ project, from: reportRange.from, to: reportRange.to }),
   productQuestionScope,
@@ -1643,6 +1671,8 @@ function sampleView(sample: IssueSample) {
 export class GlassService {
   readonly env: Env;
   readonly store: EventStore;
+  /** Where spans and log records are kept: D1, or the lake when the Worker has its streams. */
+  readonly telemetry: TelemetryStores;
   readonly baseUrl: string;
   /** Who is calling, for change histories: the key's scope and an optional X-Glass-Actor name. */
   actor = '';
@@ -1651,10 +1681,11 @@ export class GlassService {
   auditActor: AuditActor | null = null;
   private audited = new Set<string>();
 
-  constructor(env: Env, store: EventStore, baseUrl: string) {
+  constructor(env: Env, store: EventStore, baseUrl: string, telemetry?: TelemetryStores) {
     this.env = env;
     this.store = store;
     this.baseUrl = baseUrl;
+    this.telemetry = telemetry ?? telemetryStores(env);
   }
 
   /** Set who is calling and what they asked for; each project is audited once per operation. */
@@ -1738,6 +1769,8 @@ export class GlassService {
       upgradeCommand: UPGRADE_COMMAND,
       store: this.store.kind,
       freshnessSeconds: this.store.freshnessSeconds,
+      // Where OTLP spans and log records are kept: "lake" once the Worker has that stream.
+      telemetry: { spans: this.telemetry.spans.kind, logs: this.telemetry.logs.kind },
       replay: replaysEnabled(this.env),
       ...(upgradeAvailable && latest ? { summary: upgradeMessage(GLASS_VERSION, latest) } : {}),
     };
@@ -2341,7 +2374,35 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
   async trace(input: unknown) {
     const spec = inputs.trace.parse(input);
     const scope = await this.observabilityScope(spec);
-    return siteTrace({ ...scope, traceId: spec.trace_id.toLowerCase() });
+    const spans = this.telemetry.spans;
+    return siteTrace({
+      ...scope,
+      traceId: spec.trace_id.toLowerCase(),
+      lake: spans.kind === 'lake' ? spans : null,
+      lakeRange: resolveRange(spec.from ?? `-${TRACE_SEARCH_DAYS}d`, spec.to),
+    });
+  }
+
+  /** Log records a site's services sent over OTLP, newest first. */
+  async logs(input: unknown) {
+    const spec = inputs.logs.parse(input);
+    const ctx = await this.context(spec.project);
+    const range = resolveRange(spec.from ?? '-1h', spec.to);
+    if (range.to - range.from > LOG_SEARCH_MAX_DAYS * DAY_MS)
+      throw new HttpError(
+        400,
+        `A log search covers at most ${LOG_SEARCH_MAX_DAYS} days`,
+        'Bring from and to closer together, and search an earlier period in a second request.',
+      );
+    return searchLogs(this.telemetry.logs, this.env, {
+      project: ctx.project,
+      ...range,
+      service: spec.service,
+      minSeverity: spec.severity,
+      traceId: spec.trace_id?.toLowerCase(),
+      text: spec.q,
+      limit: spec.limit ?? 100,
+    });
   }
 
   private async trafficScope(project?: string) {

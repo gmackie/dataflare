@@ -7,13 +7,14 @@
 import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  EVENT_TABLES,
   LAKE_SCHEMA_CHANGES,
-  LAKE_TABLES,
   LAKE_VERSION,
   type LakeSchemaChange,
   type LakeTable,
   lakeTableName,
   streamSchemaFile,
+  TELEMETRY_TABLES,
 } from '@dataflare/core/lake';
 import type { GlassConfig } from '../config.ts';
 import { must, parseJsonOutput, type Wrangler, WranglerError } from './wrangler.ts';
@@ -176,29 +177,25 @@ export function lakeResourceNames(
  * Pipelines stream (what the Worker writes to), a sink (Iceberg table) and a
  * pipeline (SQL connecting the two).
  */
-export async function ensureLake(
-  wrangler: Wrangler,
-  options: {
-    /** Deployment (Worker) name; Pipelines resource names are derived from it. */
-    name: string;
-    bucket: string;
-    namespace: string;
-    token: string;
-    dir: string;
-    list: PipelinesLister;
-    /** Schema version to create streams, sinks and tables for (default: the current one). */
-    version?: number;
-    changes?: readonly LakeSchemaChange[];
-  },
-  report: ProvisionReport,
-): Promise<{
+type LakeProvisionOptions = {
+  /** Deployment (Worker) name; Pipelines resource names are derived from it. */
+  name: string;
   bucket: string;
   namespace: string;
-  streams: Record<LakeTable, string>;
-  version: number;
-}> {
-  const version = options.version ?? LAKE_VERSION;
-  const changes = options.changes ?? LAKE_SCHEMA_CHANGES;
+  token: string;
+  dir: string;
+  list: PipelinesLister;
+  /** Schema version to create streams, sinks and tables for (default: the current one). */
+  version?: number;
+  changes?: readonly LakeSchemaChange[];
+  telemetry?: boolean;
+};
+
+async function prepareCatalog(
+  wrangler: Wrangler,
+  options: LakeProvisionOptions,
+  report: ProvisionReport,
+) {
   // Basin Catalog doesn't support buckets in a jurisdiction (init refuses --lake with --eu).
   if (!(await ensureBucket(wrangler, options.bucket, false, report, 'event lake'))) {
     throw new Error(
@@ -248,15 +245,26 @@ export async function ensureLake(
     if (r.code === 0 || /already enabled/i.test(r.stdout + r.stderr)) report('ok', label);
     else report('skipped', label, 'enable it in the R2 dashboard (Basin Catalog settings)');
   }
+}
 
-  const streams = {} as Record<LakeTable, string>;
-  for (const table of Object.keys(LAKE_TABLES) as LakeTable[]) {
+export async function ensureLake(
+  wrangler: Wrangler,
+  options: LakeProvisionOptions,
+  report: ProvisionReport,
+) {
+  await prepareCatalog(wrangler, options, report);
+  const version = options.version ?? LAKE_VERSION;
+  const changes = options.changes ?? LAKE_SCHEMA_CHANGES;
+  const streams = {} as NonNullable<GlassConfig['lake']>['streams'];
+  const tables = options.telemetry ? [...EVENT_TABLES, ...TELEMETRY_TABLES] : EVENT_TABLES;
+  for (const table of tables) {
+    const tableVersion = table === 'spans' || table === 'logs' ? 1 : version;
     const {
       stream: streamName,
       sink: sinkName,
       pipeline: pipelineName,
-    } = lakeResourceNames(options.name, table, version);
-    const tableName = lakeTableName(table, version);
+    } = lakeResourceNames(options.name, table, tableVersion);
+    const tableName = lakeTableName(table, tableVersion);
     const find = async (kind: 'streams' | 'sinks' | 'pipelines', name: string) =>
       (await options.list(kind)).find((i) => i.name === name);
     let stream = await find('streams', streamName);
@@ -265,7 +273,7 @@ export async function ensureLake(
       mkdirSync(join(options.dir, 'schemas'), { recursive: true });
       writeFileSync(
         schemaPath,
-        `${JSON.stringify(streamSchemaFile(table, version, changes), null, 2)}\n`,
+        `${JSON.stringify(streamSchemaFile(table, tableVersion, changes), null, 2)}\n`,
       );
       await must(wrangler, [
         'pipelines',
@@ -346,6 +354,19 @@ function addEmail(
   wrangler.send_email = [{ name: 'EMAIL', allowed_sender_addresses: [config.email.from] }];
 }
 
+export function enabledTelemetryTables(lake: GlassConfig['lake'] | undefined) {
+  return TELEMETRY_TABLES.filter((table) => Boolean(lake?.streams[table]));
+}
+
+function telemetryBindings(lake: NonNullable<GlassConfig['lake']>, vars: Record<string, string>) {
+  const tables = enabledTelemetryTables(lake);
+  if (tables.length) vars.LAKE_TELEMETRY_VERSIONS = '1';
+  return tables.map((table) => ({
+    binding: `${table.toUpperCase()}_STREAM`,
+    stream: lake.streams[table],
+  }));
+}
+
 /** The Worker's wrangler.jsonc, generated from config. */
 export function renderWranglerConfig(config: GlassConfig): string {
   const vars: Record<string, string> = { GLASS_STORE: config.store };
@@ -407,6 +428,7 @@ export function renderWranglerConfig(config: GlassConfig): string {
     wrangler.pipelines = [
       { binding: 'EVENTS_STREAM', stream: config.lake.streams.events },
       { binding: 'IDENTITIES_STREAM', stream: config.lake.streams.identities },
+      ...telemetryBindings(config.lake, vars),
     ];
   }
   // A bare pattern lets Wrangler find the zone: it tries the route's host and each parent

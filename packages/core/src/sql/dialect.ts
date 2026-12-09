@@ -17,12 +17,17 @@
  * interface — see docs/extending.md.
  */
 
-import { LAKE_SCHEMA_CHANGES, type LakeSchemaChange, lakeTableSql } from '../lake.ts';
+import {
+  isTelemetryTable,
+  LAKE_SCHEMA_CHANGES,
+  type LakeSchemaChange,
+  lakeTableSql,
+} from '../lake.ts';
 
 export type DialectName = 'sqlite' | 'basin';
 
-/** Tables the compilers read. */
-export type TableName = 'events' | 'identities';
+/** Tables the compilers read. `spans` and `logs` are the telemetry tables (see core/telemetry.ts). */
+export type TableName = 'events' | 'identities' | 'spans' | 'logs';
 
 export interface Dialect {
   readonly name: DialectName;
@@ -144,6 +149,12 @@ export function basin(
   namespace = 'glass',
   versions: readonly number[] = [1],
   changes: readonly LakeSchemaChange[] = LAKE_SCHEMA_CHANGES,
+  /**
+   * The versions the telemetry tables (`spans`, `logs`) hold data in, when they differ from the
+   * event tables': a deployment that opted in to telemetry after a schema change has `spans_v2`
+   * but no `spans` (LAKE_TELEMETRY_VERSIONS on the Worker).
+   */
+  telemetryVersions: readonly number[] = versions,
 ): Dialect {
   if (!/^[a-z_][a-z0-9_]*$/i.test(namespace))
     throw new TypeError(`Invalid namespace "${namespace}"`);
@@ -155,7 +166,14 @@ export function basin(
     name: 'basin',
     // Every table version, unioned when a schema change added one (see core/lake.ts).
     table: (name, logical) =>
-      logical ? `${namespace}.${name}` : lakeTableSql(namespace, name, versions, changes),
+      logical
+        ? `${namespace}.${name}`
+        : lakeTableSql(
+            namespace,
+            name,
+            isTelemetryTable(name) ? telemetryVersions : versions,
+            changes,
+          ),
     str: sqlString,
     num: sqlNumber,
     bool: (v) => (v ? 'TRUE' : 'FALSE'),

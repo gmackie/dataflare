@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  EVENT_TABLES,
+  isTelemetryTable,
   LAKE_TABLES,
   LAKE_VERSION,
   type LakeSchemaChange,
@@ -9,6 +11,7 @@ import {
   lakeTableSql,
   parseLakeVersions,
   streamSchemaFile,
+  TELEMETRY_TABLES,
 } from '../src/lake.ts';
 import { basin } from '../src/sql/dialect.ts';
 
@@ -50,6 +53,69 @@ describe('lake schema versions', () => {
     // A deployment created on version 2 has only the new table.
     assert.equal(lakeTableSql('glass', 'events', [2], V2), 'glass.events_v2');
     assert.equal(basin('glass', [1, 2], V2).table('events'), sql);
+  });
+
+  it('adds the telemetry tables without a new version', () => {
+    assert.equal(LAKE_VERSION, 1);
+    assert.deepEqual([...EVENT_TABLES, ...TELEMETRY_TABLES], Object.keys(LAKE_TABLES));
+    assert.equal(isTelemetryTable('spans'), true);
+    assert.equal(isTelemetryTable('events'), false);
+    assert.equal(lakeTableName('spans', 1), 'spans');
+    assert.equal(basin('glass').table('logs'), 'glass.logs');
+    assert.equal(basin('glass').table('spans', true), 'glass.spans');
+    const columns = (table: 'spans' | 'logs') =>
+      Object.fromEntries(
+        streamSchemaFile(table).fields.map((f) => [f.name, `${f.type}${f.required ? '' : '?'}`]),
+      );
+    assert.deepEqual(columns('spans'), {
+      project: 'string',
+      trace_id: 'string',
+      span_id: 'string',
+      parent_id: 'string',
+      service: 'string',
+      name: 'string',
+      kind: 'string',
+      start_ms: 'int64',
+      end_ms: 'int64',
+      duration_ms: 'float64',
+      status: 'string',
+      status_message: 'string?',
+      request: 'bool',
+      http_status: 'int64?',
+      attributes: 'string',
+      resource: 'string',
+      events: 'string',
+      ts: 'timestamp',
+    });
+    assert.deepEqual(columns('logs'), {
+      project: 'string',
+      ts_ms: 'int64',
+      observed_ms: 'int64',
+      severity_number: 'int64',
+      severity: 'string',
+      body: 'string',
+      service: 'string',
+      trace_id: 'string?',
+      span_id: 'string?',
+      attributes: 'string',
+      resource: 'string',
+      ts: 'timestamp',
+    });
+  });
+
+  it('reads the telemetry tables at their own versions', () => {
+    // Opted in before the schema change: the telemetry tables follow the event tables.
+    assert.match(
+      basin('glass', [1, 2], V2).table('spans'),
+      /^\(SELECT .* FROM glass\.spans UNION ALL SELECT .* FROM glass\.spans_v2\)$/,
+    );
+    // Opted in after it: there is no `spans`, only `spans_v2`, while events have both.
+    const late = basin('glass', [1, 2], V2, [2]);
+    assert.equal(late.table('spans'), 'glass.spans_v2');
+    assert.equal(late.table('logs'), 'glass.logs_v2');
+    assert.match(late.table('events'), /FROM glass\.events UNION ALL .* FROM glass\.events_v2/);
+    // A change to `events` adds nothing to the telemetry tables' columns.
+    assert.deepEqual(lakeFields('spans', 2, V2), LAKE_TABLES.spans.fields);
   });
 
   it('parses LAKE_VERSIONS', () => {
