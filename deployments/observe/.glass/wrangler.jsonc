@@ -26,7 +26,9 @@
     "CF_ACCOUNT_ID": "c07a7e704db1808e1fff91bed2b1cd49",
     "GLASS_RETENTION_DAYS": "365",
     "GLASS_SPAN_SAMPLE_RATE": "0.01",
-    "GLASS_SPAN_KEEP_PER_ENDPOINT": "20"
+    "GLASS_SPAN_KEEP_PER_ENDPOINT": "2",
+    "GLASS_SPAN_SLOW_MS": "5000",
+    "GLASS_SPAN_RETENTION_DAYS": "5"
   },
   // Every five minutes, as `dataflare init` sets it: scheduled flag changes, alerts and exports;
   // hourly housekeeping runs on one tick an hour (DATFLR-30).

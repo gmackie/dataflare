@@ -120,7 +120,10 @@ maintenance job applies the configured lake retention to these tables.
 `GLASS_SPAN_KEEP_PER_ENDPOINT` caps the additional D1 traces kept for each
 project, service, endpoint and five-minute bucket. Slow and failed traces have
 separate budgets, and randomly sampled traces are retained independently. The
-default is 20 when the span stream is bound, and Observe sets 20 explicitly.
+default is 20 when the span stream is bound. Observe keeps two slow and two
+failed traces per endpoint and bucket, treats requests of at least five seconds
+as slow, and keeps D1 spans and rollups for five days. The lake retains the
+full span stream.
 Every request still counts in the D1 rollups, including slow requests.
 
 ## Browser events and traces
