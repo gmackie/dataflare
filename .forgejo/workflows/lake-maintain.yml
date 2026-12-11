@@ -43,3 +43,33 @@ jobs:
         run: node ../../packages/cli/dist/glass.js lake maintain
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.LAKE_MAINTAIN_CLOUDFLARE_API_TOKEN }}
+
+  archive-observe-spans:
+    runs-on: [forgegraph-ci, forgegraph-worker]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: bash scripts/ci-toolchain.sh
+      - name: Archive and verify the previous settled UTC day
+        env:
+          CF_API_TOKEN: ${{ secrets.LAKE_MAINTAIN_CLOUDFLARE_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.OBSERVE_ARCHIVE_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.OBSERVE_ARCHIVE_SECRET_KEY }}
+          ARCHIVE_ENDPOINT: http://newnas.tail1e1a32.ts.net:9010
+        run: |
+          set -eu
+          : "${CF_API_TOKEN:?Missing Basin Catalog credential}"
+          : "${AWS_ACCESS_KEY_ID:?Missing Observe archive access key}"
+          : "${AWS_SECRET_ACCESS_KEY:?Missing Observe archive secret key}"
+          export CF_ACCOUNT_ID="$(node -p "require('./deployments/observe/.glass/config.json').accountId")"
+          export CF_LAKE_BUCKET="$(node -p "require('./deployments/observe/.glass/config.json').lake.bucket")"
+          now="$(date -u +%s)"
+          end="$(( (now / 86400 - 1) * 86400000 ))"
+          start="$(( end - 86400000 ))"
+          uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with boto3 \
+            python packages/cli/lake/archive_spans.py \
+            --start-ms "$start" --end-ms "$end" \
+            --bucket dataflare-observe-span-archive --endpoint "$ARCHIVE_ENDPOINT"

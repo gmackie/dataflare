@@ -149,3 +149,38 @@ event time to look up the span via
 The app's OpenTelemetry instrumentation controls span export and propagation
 to the app's own backend. Dataflare's browser capture does not send OTLP or
 attach a server credential.
+
+## Observe span archive
+
+Observe's cold archive is the private `dataflare-observe-span-archive` bucket
+on NewNAS MinIO. The target is 30 days queryable in Iceberg and 365 days
+total for spans. Keep the existing 365-day Iceberg retention during the
+shadow archive. Logs continue to use their existing Iceberg retention.
+
+Dataflare’s `lake-maintain` workflow runs the Observe archive every day at
+03:17 UTC. It exports the UTC day that ended at least 24 hours earlier and
+checks the MinIO object before the archive job succeeds. Run the same workflow
+with `workflow_dispatch` to retry that day.
+
+For a manual backfill, run a bounded export with the Basin Catalog account ID and bucket in
+`CF_ACCOUNT_ID` and `CF_LAKE_BUCKET`, the catalog token in `CF_API_TOKEN`,
+and the archive writer's scoped S3 credentials through the AWS credential
+chain. Run on NewNAS or access MinIO through an SSH tunnel.
+
+```sh
+uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with boto3 \
+  python packages/cli/lake/archive_spans.py \
+  --start-ms "$START_MS" --end-ms "$END_MS" \
+  --bucket dataflare-observe-span-archive --endpoint http://127.0.0.1:9010
+```
+
+The exporter reads a fixed Iceberg snapshot and writes immutable Parquet.
+It checks the downloaded object's SHA-256, row count, and one trace's rows
+before reporting success. Reruns of the same content reuse the same object.
+A changed source snapshot can produce another archive object for the window.
+For restore, choose the verified export for the window and filter the
+Parquet on `trace_id`.
+
+Enable automated expiration and shorten Iceberg span retention only after
+the archive has verified coverage, including late arrivals, and the
+production restore has been exercised.
