@@ -159,7 +159,8 @@ shadow archive. Logs continue to use their existing Iceberg retention.
 
 Dataflare’s `lake-maintain` workflow runs the Observe archive every day at
 03:17 UTC. It exports the UTC day that ended at least 24 hours earlier and
-checks the MinIO object before the archive job succeeds. Run the same workflow
+exports it as 24 hourly Parquet files and checks each MinIO object before the
+archive job succeeds. Run the same workflow
 with `workflow_dispatch` to retry that day.
 
 For a manual backfill, run a bounded export with the Basin Catalog account ID and bucket in
