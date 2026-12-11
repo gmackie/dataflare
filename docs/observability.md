@@ -157,7 +157,12 @@ on NewNAS MinIO. The target is 30 days queryable in Iceberg and 365 days
 total for spans. Keep the existing 365-day Iceberg retention during the
 shadow archive. Logs continue to use their existing Iceberg retention.
 
-Run a bounded export with the Basin Catalog account ID and bucket in
+Dataflare’s `lake-maintain` workflow runs the Observe archive every day at
+03:17 UTC. It exports the UTC day that ended at least 24 hours earlier and
+checks the MinIO object before the archive job succeeds. Run the same workflow
+with `workflow_dispatch` to retry that day.
+
+For a manual backfill, run a bounded export with the Basin Catalog account ID and bucket in
 `CF_ACCOUNT_ID` and `CF_LAKE_BUCKET`, the catalog token in `CF_API_TOKEN`,
 and the archive writer's scoped S3 credentials through the AWS credential
 chain. Run on NewNAS or access MinIO through an SSH tunnel.
