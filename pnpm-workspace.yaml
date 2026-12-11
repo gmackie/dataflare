@@ -5,6 +5,8 @@ packages:
   - site
 
 allowBuilds:
+  # Native reports use KVWN. JS map uploads use the KVWN CLI.
+  "@sentry/cli": false
   # pnpm 10 ran no dependency build scripts here; both ship their binaries as optional
   # platform packages, so their postinstall checks are not needed.
   esbuild: false

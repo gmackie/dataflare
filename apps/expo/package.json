@@ -11,7 +11,9 @@
   "dependencies": {
     "@dataflare/core": "workspace:*",
     "@expo/metro-runtime": "58.0.17",
+    "@sentry/react-native": "8.38.0",
     "@tanstack/react-query": "5.108.0",
+    "dataflare-native": "workspace:*",
     "expo": "58.0.26",
     "expo-constants": "58.0.16",
     "expo-linking": "58.0.17",

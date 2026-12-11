@@ -4,6 +4,11 @@ View the sites on a Dataflare Worker, compare traffic over 7, 30 or 90 days, and
 
 Open a site and tap **Paths (Sankey)**, or open `dataflare-mobile:///?report=paths` on the iPhone to go straight to the chart. Add `&project=dataflare` to select that site on the connected Worker. The Connection sheet shows the installed version and build.
 
+In Preflight, configure `EXPO_PUBLIC_KVWN_DSN` with the public DSN for `dataflare-mobile`.
+An internal or beta build uses the staging DSN and sends its anonymous app-open event to
+`dataflare-staging`. A store build uses the production DSN and sends that event to
+`dataflare`. Set `EXPO_PUBLIC_DATAFLARE=off` to disable the app-open event.
+
 Swipe across the chart for later steps, then tap a step for arrivals and drop-offs or a band for its person count, share and average transition time. **Pages + events** includes custom events. **Top paths** ranks whole journeys by people. Each analysis follows the first path per person in the selected period, up to four steps in one session.
 
 In **Overview**, switch between **Visitors** and **Pageviews** to compare with the previous period. Tap **Top pages** to choose entry pages, exit pages, referrers, UTM tags, countries, devices, browsers or operating systems.
