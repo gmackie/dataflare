@@ -5,5 +5,6 @@
   "description": "Dataflare client for React Native and Expo apps. Distributed by copying src/dataflare-native.ts into the app.",
   "license": "MIT",
   "type": "module",
+  "exports": "./src/dataflare-native.ts",
   "sideEffects": false
 }
