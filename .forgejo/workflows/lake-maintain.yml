@@ -58,6 +58,9 @@ jobs:
           CF_API_TOKEN: ${{ secrets.LAKE_MAINTAIN_CLOUDFLARE_API_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.OBSERVE_ARCHIVE_ACCESS_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.OBSERVE_ARCHIVE_SECRET_KEY }}
+          PYICEBERG_MAX_WORKERS: "1"
+          ARROW_IO_THREADS: "2"
+          OMP_NUM_THREADS: "2"
           ARCHIVE_ENDPOINT: http://newnas.tail1e1a32.ts.net:9010
         run: |
           set -eu
@@ -69,7 +72,11 @@ jobs:
           now="$(date -u +%s)"
           end="$(( (now / 86400 - 1) * 86400000 ))"
           start="$(( end - 86400000 ))"
-          uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with boto3 \
-            python packages/cli/lake/archive_spans.py \
-            --start-ms "$start" --end-ms "$end" \
-            --bucket dataflare-observe-span-archive --endpoint "$ARCHIVE_ENDPOINT"
+          while [ "$start" -lt "$end" ]; do
+            next="$(( start + 3600000 ))"
+            uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with boto3 \
+              python packages/cli/lake/archive_spans.py \
+              --start-ms "$start" --end-ms "$next" \
+              --bucket dataflare-observe-span-archive --endpoint "$ARCHIVE_ENDPOINT"
+            start="$next"
+          done
