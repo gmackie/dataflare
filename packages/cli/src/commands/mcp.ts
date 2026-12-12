@@ -42,7 +42,8 @@ export async function mcpBridge(
         headers: {
           Authorization: `Bearer ${conn.key}`,
           'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
+          // This bridge consumes one JSON response per line, including calls with progress tokens.
+          Accept: 'application/json',
         },
         body: lineText,
       });
