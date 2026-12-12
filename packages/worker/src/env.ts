@@ -135,6 +135,12 @@ export interface Env {
   GLASS_READ_KEY?: string;
   /** Key for backends (import, flag definitions, source maps). Derived from the admin key when unset. */
   GLASS_SERVER_KEY?: string;
+  /** Reviewed Observe trace destinations, disabled unless explicitly listed. */
+  GLASS_OBSERVE_TARGETS?: string;
+  /** Dedicated Llavero agent identity for the reviewed trace destinations only. */
+  GLASS_LLAVERO_TOKEN?: string;
+  GLASS_LLAVERO_ACCESS_ID?: string;
+  GLASS_LLAVERO_ACCESS_SECRET?: string;
   /** Key for secrets stored in D1 (destination credentials). Derived from the salt secret when unset. */
   GLASS_ENCRYPTION_KEY?: string;
   /** Secret used to derive daily-rotating ids in cookieless mode. */

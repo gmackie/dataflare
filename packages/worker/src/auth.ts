@@ -15,7 +15,7 @@ import { deriveServerKey, sha256Hex, timingSafeEqual } from '@dataflare/core/has
 import type { Env, WorkerAccess } from './env.ts';
 import { HttpError } from './http.ts';
 
-export type Scope = 'read' | 'admin' | 'server';
+export type Scope = 'read' | 'admin' | 'server' | 'onboard';
 
 export function dashboardUsesAccess(env: Env): boolean {
   return env.GLASS_ACCESS_AUD !== undefined || env.GLASS_ACCESS_ADMIN_EMAIL_SHA256 !== undefined;

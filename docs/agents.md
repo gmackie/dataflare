@@ -1,6 +1,6 @@
 # Agents: MCP, CLI and HTTP
 
-Everything in Dataflare is available to agents in three equivalent ways. They call the same service, so results match exactly.
+Dataflare agents use MCP, the CLI and HTTP. Remote onboarding and MCP Apps use the MCP endpoint.
 
 ## MCP
 
@@ -17,6 +17,87 @@ claude mcp add --transport http glass https://glass.<you>.workers.dev/mcp --head
 ```
 
 Use the read-only key (`npx dataflare-cli key --read`) for agents that shouldn't change flags or experiments; write tools then return a clear error.
+
+### Remote onboarding, events and MCP Apps
+
+Connect to `https://observe.gmac.io/mcp` using Streamable HTTP. Have the host inject a
+project onboarding bearer from its protected credential store. Keep credentials out of tool
+arguments and the conversation. An onboarding connection can use only the following seven
+tools for its assigned project and stage. Regular read and admin connections retain their
+analytics tools. Read connections cannot create projects, deliver secrets or capture events.
+
+1. Call `list_onboarding_targets` with `{}`. Choose a returned pair. For Nathan staging, the
+   arguments below are `{"project":"nathan-staging","stage":"staging"}`.
+2. Call `plan_trace_project` with that pair. Check the Worker, approved events and routes,
+   project assignment and delivery state. Resolve a conflict with the owner. The optional
+   `ensure_trace_project` creates a missing project without changing an existing one.
+3. Call `onboard_trace_project` with the pair to ensure the project and request delivery.
+   Only `delivery: "confirmed"` means Llavero recorded a successful delivery of the expected
+   version to the approved ForgeGraph store. This does not deploy an application.
+4. To probe events, call `capture_event` with the pair plus `"event":"onboarding_verified"`
+   and `"id"` set to a fresh UUID. Reuse the UUID on retry. The tool accepts only listed
+   event names, adds `traffic=verification`, accepts no user fields and skips outbound
+   destinations. `verify_events` with the pair reports unique event counts and last-seen
+   times over the past hour. Lake visibility can lag ingestion.
+5. After the application owner rolls out the exporter, call `verify_trace_project` with the
+   pair. Check `received`, route counts, errors (HTTP 5xx), non-errors, median and p99 in
+   milliseconds. The last hour starts at a five-minute bucket boundary. A sample is a
+   numeric HTTP status from the most recent retained root or null when none was sampled.
+   Only OTLP request rollups for the named project and matching service count. An event
+   probe or a delivery receipt alone cannot establish trace uptake.
+
+Example request body after MCP initialization
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "plan_trace_project",
+    "arguments": { "project": "nathan-staging", "stage": "staging" },
+    "_meta": { "progressToken": 2 }
+  }
+}
+```
+
+With `Accept: application/json, text/event-stream` and a progress token, the POST returns
+SSE progress notifications and a final JSON-RPC response. Omit the token for normal JSON.
+MCP Apps hosts load `ui://dataflare/onboarding.html` through `resources/read` using the
+tool's `_meta.ui.resourceUri`. The app displays onboarding, route and event results, including
+the regular `list_events` catalog. Refresh uses read tools through the host. No credential
+or network access is needed in the frame. Other clients receive text and structured results.
+
+#### Operator setup and recovery
+
+Enable only reviewed targets in `GLASS_OBSERVE_TARGETS` on the Worker with a configured
+`GLASS_PUBLIC_URL`. The Observe profile contains the first target. Each entry binds a
+unique project, Worker and app/stage pair to a variable, route labels and optional event
+names. Keep the stage store variable reserved for that binding. Check for conflicting
+values before approving a binding. Remove the target to revoke both restricted credentials.
+Provision the host bearer inside trusted credential automation using
+`observeKey(adminKey, target, 'onboard')` from `@dataflare/core/observe`. The trace bearer is
+derived separately inside Observe and is valid only on `POST /otlp/v1/traces` with matching
+`X-Dataflare-Project`, `service.name`, server span and approved route. Rotating the root
+invalidates both credentials. Reconcile the old version before re-enabling delivery.
+
+Use a dedicated Llavero agent identity as Worker secret `GLASS_LLAVERO_TOKEN` and, where
+Access requires them, both `GLASS_LLAVERO_ACCESS_ID` and `GLASS_LLAVERO_ACCESS_SECRET`.
+Llavero must register the non-retrievable credential `<app>-<stage>-dataflare-traces`
+and its sole binding `<credential>-forgegraph` to the exact
+`forgegraph-stage-secret:<app>/<stage>/<variable>` destination. Restrict this identity
+to the approved credential and binding. Observe records the target, operation and outcome
+in the audit log. D1 keeps the version reference, digest and delivery state.
+
+- `unconfigured` or `binding_required` means the operator must finish provisioning.
+- `missing` or `ready` permits onboarding. A repeat checks the stored version and receipt.
+- For `unconfirmed`, run verification. For `conflict` or `reconciliation_required`, inspect
+  the Llavero audit and exact receipt before recovery. A lost intake response leaves a claim
+  for reconciliation. Never select an unverified latest version or blindly resend.
+- Nathan staging uses `nathan-stg-auth` and `NATHAN_DATAFLARE_SERVER_KEY`. After staging
+  acceptance only, separately review the production binding and enable the pair
+  `{"project":"nathan","stage":"production"}` for `nathan-prod-auth` with the same
+  variable name. Production is absent from the initial allowlist.
 
 ### Tools
 

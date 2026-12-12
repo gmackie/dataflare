@@ -1,10 +1,8 @@
 /**
  * A Model Context Protocol server over Streamable HTTP, stateless.
  *
- * Each POST to `/mcp` carries one JSON-RPC message and gets a JSON response;
- * no sessions or server-sent events are needed because every Dataflare tool is a
- * single request/response. Clients that can only speak stdio use the CLI
- * bridge, `dataflare mcp`, which forwards to this endpoint.
+ * POST to `/mcp` for JSON or an event stream with progress and the final result.
+ * Clients that can only speak stdio use the CLI bridge, `dataflare mcp`, which forwards to this endpoint.
  *
  * Spec: https://modelcontextprotocol.io/specification
  */
@@ -14,8 +12,20 @@ import { z } from 'zod/v4';
 import type { Scope } from '../auth.ts';
 import { describeIssues, HttpError, isValidationError, json } from '../http.ts';
 import type { GlassService } from '../service.ts';
+import { panel, panelHtml } from './app.ts';
 import { TOOLS, TOOLS_BY_NAME } from './tools.ts';
 
+const onboarding = new Set([
+  'capture_event',
+  'verify_events',
+  'list_onboarding_targets',
+  'plan_trace_project',
+  'ensure_trace_project',
+  'onboard_trace_project',
+  'verify_trace_project',
+]);
+const guide =
+  'Call list_onboarding_targets, then plan_trace_project with the returned project and stage. Use onboard_trace_project for approved delivery. Check delivery=confirmed, then verify_trace_project after the application rollout. Use capture_event for approved verification events and verify_events to check receipt. Never request or display a key.';
 const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MAX_TEXT = 100_000;
 
@@ -65,7 +75,20 @@ function toolList() {
       title: t.title,
       description: t.description,
       inputSchema: { type: 'object', ...schema },
-      annotations: { title: t.title, readOnlyHint: t.scope === 'read', openWorldHint: false },
+      ...([
+        'list_events',
+        'plan_trace_project',
+        'verify_trace_project',
+        'verify_events',
+        'onboard_trace_project',
+      ].includes(t.name)
+        ? { _meta: { ui: { resourceUri: panel.uri } } }
+        : {}),
+      annotations: {
+        title: t.title,
+        readOnlyHint: t.scope === 'read',
+        openWorldHint: onboarding.has(t.name),
+      },
     };
   });
   return schemaCache;
@@ -80,8 +103,9 @@ async function callTool(
 ) {
   const name = String(params?.name ?? '');
   const tool = TOOLS_BY_NAME.get(name);
+  if (scope === 'onboard' && !onboarding.has(name)) return toolError('Outside this MCP grant.');
   if (!tool) return toolError(`Unknown tool "${name}".`);
-  if (tool.scope === 'admin' && scope !== 'admin') {
+  if (tool.scope === 'admin' && scope !== 'admin' && scope !== 'onboard') {
     return toolError(
       `"${name}" changes data and needs the admin key; this connection uses the read-only key.`,
     );
@@ -92,6 +116,10 @@ async function callTool(
     return toolResult(result);
   } catch (err) {
     // Tool errors go back to the model as readable text so it can correct itself.
+    if (onboarding.has(name))
+      return toolError(
+        'Observe request failed. Check stage approval, project and Worker assignment.',
+      );
     return toolError(toolErrorMessage(err));
   }
 }
@@ -124,39 +152,109 @@ function toolErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+async function initialize(msg: JsonRpcRequest, service: GlassService, scope: Scope) {
+  const requested = String(msg.params?.protocolVersion ?? '');
+  if (scope === 'onboard')
+    return rpcResult(msg.id, {
+      protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0],
+      capabilities: { tools: {}, resources: {} },
+      serverInfo: { name: 'glass', version: GLASS_VERSION },
+      instructions: guide,
+    });
+  const health = await service.health();
+  const instructions =
+    health.upgradeAvailable && health.latest
+      ? `${INSTRUCTIONS}\n- UPGRADE NEEDED: ${upgradeMessage(health.version, health.latest)}`
+      : INSTRUCTIONS;
+  return rpcResult(msg.id, {
+    protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0],
+    capabilities: { tools: { listChanged: false }, resources: {} },
+    serverInfo: {
+      name: 'glass',
+      title: 'Dataflare Analytics',
+      version: GLASS_VERSION,
+    },
+    instructions: guide + '\n' + instructions,
+  });
+}
+
 async function handleMessage(msg: JsonRpcRequest, service: GlassService, scope: Scope) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string')
     return rpcError(msg?.id, -32600, 'Invalid JSON-RPC request');
-  const isNotification = msg.id === undefined;
+  if (msg.id === undefined) return null;
+  if (typeof msg.id !== 'string' && typeof msg.id !== 'number')
+    return rpcError(null, -32600, 'Invalid request id');
   switch (msg.method) {
-    case 'initialize': {
-      const requested = String(msg.params?.protocolVersion ?? '');
-      const health = await service.health();
-      const instructions =
-        health.upgradeAvailable && health.latest
-          ? `${INSTRUCTIONS}\n- UPGRADE NEEDED: ${upgradeMessage(health.version, health.latest)}`
-          : INSTRUCTIONS;
-      return rpcResult(msg.id, {
-        protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0],
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'glass', title: 'Dataflare Analytics', version: GLASS_VERSION },
-        instructions,
-      });
-    }
+    case 'initialize':
+      return initialize(msg, service, scope);
     case 'ping':
       return rpcResult(msg.id, {});
     case 'tools/list':
-      return rpcResult(msg.id, { tools: toolList() });
+      return rpcResult(msg.id, {
+        tools: toolList().filter((t) =>
+          scope === 'onboard'
+            ? onboarding.has(t.name)
+            : scope === 'admin' || TOOLS_BY_NAME.get(t.name)?.scope === 'read',
+        ),
+      });
     case 'tools/call':
       return rpcResult(msg.id, await callTool(service, scope, msg.params));
     case 'resources/list':
-      return rpcResult(msg.id, { resources: [] });
+      return rpcResult(msg.id, { resources: [panel] });
+    case 'resources/templates/list':
+      return rpcResult(msg.id, { resourceTemplates: [] });
+    case 'resources/read':
+      return msg.params?.uri === panel.uri
+        ? rpcResult(msg.id, { contents: [{ ...panel, text: panelHtml }] })
+        : rpcError(msg.id, -32002, 'Unknown resource');
     case 'prompts/list':
       return rpcResult(msg.id, { prompts: [] });
     default:
-      if (isNotification) return null; // notifications/initialized, notifications/cancelled, …
       return rpcError(msg.id, -32601, `Method not found: ${msg.method}`);
   }
+}
+
+function stream(request: Request, msg: JsonRpcRequest, service: GlassService, scope: Scope) {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (data: unknown) =>
+        controller.enqueue(
+          encoder.encode('event: message\ndata: ' + JSON.stringify(data) + '\n\n'),
+        );
+      const token = (msg.params?._meta as { progressToken?: unknown })?.progressToken;
+      const progress = (progress: number) => {
+        if (typeof token === 'string' || typeof token === 'number')
+          send({
+            jsonrpc: '2.0',
+            method: 'notifications/progress',
+            params: { progressToken: token, progress, total: 1 },
+          });
+      };
+      progress(0);
+      const result = await handleMessage(msg, service, scope);
+      if (request.signal.aborted) {
+        controller.close();
+        return;
+      }
+      progress(1);
+      send(result);
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
+  });
+}
+
+function shouldStream(request: Request, msg: JsonRpcRequest) {
+  const accept = request.headers.get('Accept') ?? '';
+  return (
+    msg?.id !== undefined &&
+    accept.includes('text/event-stream') &&
+    (!accept.includes('application/json') ||
+      (msg.params?._meta as { progressToken?: unknown })?.progressToken !== undefined)
+  );
 }
 
 export async function handleMcp(
@@ -164,14 +262,10 @@ export async function handleMcp(
   service: GlassService,
   scope: Scope,
 ): Promise<Response> {
-  if (request.method === 'GET') {
-    // No server-initiated stream: every tool is request/response.
-    return new Response(
-      'This MCP server does not offer an SSE stream. POST JSON-RPC messages instead.',
-      { status: 405, headers: { Allow: 'POST' } },
-    );
-  }
-  if (request.method === 'DELETE')
+  const protocol = request.headers.get('MCP-Protocol-Version');
+  if (protocol && !SUPPORTED_VERSIONS.includes(protocol))
+    return json(rpcError(null, -32600, 'Unsupported MCP protocol version'), { status: 400 });
+  if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   let body: unknown;
   try {
@@ -179,6 +273,8 @@ export async function handleMcp(
   } catch {
     return json(rpcError(null, -32700, 'Parse error'), { status: 400 });
   }
+  if (!Array.isArray(body) && shouldStream(request, body as JsonRpcRequest))
+    return stream(request, body as JsonRpcRequest, service, scope);
   const messages = (Array.isArray(body) ? body : [body]) as JsonRpcRequest[];
   const responses = [];
   for (const m of messages) {

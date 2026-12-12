@@ -1144,6 +1144,69 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s) => s.listProjects(),
   },
   {
+    name: 'capture_event',
+    title: 'Send a verification event',
+    description:
+      'Record an approved verification event without user data or downstream deliveries. Supply a fresh UUID as id and reuse it on retry.',
+    input: inputs.captureApprovedEvent,
+    scope: 'admin',
+    run: (s, a) => s.captureApprovedEvent(a),
+  },
+  {
+    name: 'verify_events',
+    title: 'Verify recent events',
+    description:
+      'Counts of unique event IDs and last seen time over the last hour, restricted to approved event names.',
+    input: inputs.observeStage,
+    scope: 'read',
+    run: (s, a) => s.verifyEvents(a),
+  },
+  {
+    name: 'list_onboarding_targets',
+    title: 'List approved onboarding targets',
+    description:
+      'Start here. List the projects, Workers and stages this identity can onboard. No secrets.',
+    input: inputs.listOnboardingTargets,
+    scope: 'read',
+    run: (s, a) => s.listOnboardingTargets(a),
+  },
+  {
+    name: 'plan_trace_project',
+    title: 'Check trace onboarding readiness',
+    description:
+      'Inspect project assignment, accepted route labels and the reviewed stage binding before delivery.',
+    input: inputs.observeStage,
+    scope: 'read',
+    run: (s, a) => s.observeProject(a, 'plan'),
+  },
+  {
+    name: 'onboard_trace_project',
+    title: 'Onboard a trace exporter',
+    description:
+      'Ensure the project and deliver a trace-only credential via Llavero to its approved stage store. Never deploys. Only confirmed means delivered. On uncertainty use verify_trace_project.',
+    input: inputs.observeStage,
+    scope: 'admin',
+    run: (s, a) => s.observeProject(a, 'onboard'),
+  },
+  {
+    name: 'ensure_trace_project',
+    title: 'Ensure Observe project',
+    description:
+      'Find or create the approved stage project without overwriting settings. For automatic delivery use onboard_trace_project.',
+    input: inputs.observeStage,
+    scope: 'admin',
+    run: (s, a) => s.observeProject(a, 'ensure'),
+  },
+  {
+    name: 'verify_trace_project',
+    title: 'Verify Observe traces',
+    description:
+      'Recent OTLP request counts, errors, latency and sanitized sampled HTTP status by approved route, independent of Cloudflare metrics.',
+    input: inputs.observeStage,
+    scope: 'read',
+    run: (s, a) => s.observeProject(a, 'verify'),
+  },
+  {
     name: 'create_project',
     title: 'Create a project',
     description: 'Add a project for another site or app.',

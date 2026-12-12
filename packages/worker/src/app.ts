@@ -27,6 +27,7 @@ import { handleIngest } from './ingest.ts';
 import { llmsTxt } from './llms.ts';
 import { handleMcp } from './mcp/server.ts';
 import { handleOtlpLogs } from './observability/logs.ts';
+import { observeGrant } from './observability/onboarding.ts';
 import { handleOtlpTraces, type OtlpIngest } from './observability/otlp.ts';
 import { PROJECT_ID } from './projects.ts';
 import { handleReplayChunk } from './replays.ts';
@@ -195,8 +196,9 @@ const ROUTES: Record<string, Route> = {
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     }),
   '/otlp/v1/traces': post(async (c) => {
-    await requireScope(c.request, c.env, 'server');
-    const result = await handleOtlpTraces(c.request, c.env, c.telemetry.spans);
+    const target = await observeGrant(c.request, c.env, 'traces');
+    if (!target) await requireScope(c.request, c.env, 'server');
+    const result = await handleOtlpTraces(c.request, c.env, c.telemetry.spans, target);
     // OTLP's partial success: spans of services that aren't a project here were dropped.
     return withCors(
       json({
@@ -215,14 +217,26 @@ const ROUTES: Record<string, Route> = {
       json(logsResponse(await handleOtlpLogs(c.request, c.env, c.telemetry.logs, c.now))),
     );
   }),
-  '/mcp': async (c) => {
-    const scope = await requireScope(c.request, c.env, 'read');
-    const actorName = c.request.headers.get('X-Glass-Actor')?.slice(0, 60);
-    c.service.actor = actorName ? `${actorName} (MCP, ${scope} key)` : `MCP, ${scope} key`;
-    c.service.setActor(await keyActor(c.access, scope, 'mcp', 'mcp'));
-    return withCors(await handleMcp(c.request, c.service, scope));
-  },
+  '/mcp': mcp,
 };
+
+async function mcp(c: RequestContext) {
+  const origin = c.request.headers.get('Origin');
+  if (origin && origin !== new URL(c.base).origin) throw new HttpError(403, 'Untrusted MCP origin');
+  const target = await observeGrant(c.request, c.env, 'onboard');
+  const scope = target ? 'onboard' : await requireScope(c.request, c.env, 'read');
+  const actorName = c.request.headers.get('X-Glass-Actor')?.slice(0, 60);
+  c.service.actor = actorName ? `${actorName} (MCP, ${scope} key)` : `MCP, ${scope} key`;
+  c.service.onboardingProject = target?.project;
+  c.service.setActor(
+    target
+      ? { surface: 'mcp', scope, actor: 'observe-' + target.project, operation: 'mcp' }
+      : await keyActor(c.access, scope, 'mcp', 'mcp'),
+  );
+  const response = await handleMcp(c.request, c.service, scope);
+  response.headers.set('Cache-Control', 'no-store');
+  return withCors(response);
+}
 
 /**
  * OTLP's answer to a logs export: `{}` when every record was taken (what Cloudflare's test
