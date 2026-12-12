@@ -1,13 +1,10 @@
 import * as Sentry from '@sentry/react-native';
-import { createDataflare } from 'dataflare-native';
-import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { stationEnvironment } from './capture.ts';
 
 const dsn = process.env.EXPO_PUBLIC_KVWN_DSN;
-const station = /^https:\/\/[a-f0-9]{32}@kvwn(-staging)?\.gmac\.io\/[1-9]\d*\/?$/.exec(dsn ?? '');
+const environment = stationEnvironment(dsn);
 
-if (station) {
-  const environment = station[1] ? 'staging' : 'production';
+if (environment) {
   Sentry.init({
     dsn,
     environment,
@@ -25,16 +22,4 @@ if (station) {
       return event;
     },
   });
-
-  if (process.env.EXPO_PUBLIC_DATAFLARE !== 'off') {
-    const analytics = createDataflare({
-      project: environment === 'staging' ? 'dataflare-staging' : 'dataflare',
-      platform: { os: Platform.OS, osVersion: Platform.Version },
-      app: { version: Constants.expoConfig?.version },
-      identify: false,
-      flushIntervalMs: 0,
-    });
-    analytics.track('app_opened', { surface: 'mobile' });
-    void analytics.flush();
-  }
 }
