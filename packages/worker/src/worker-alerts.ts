@@ -8,13 +8,24 @@
 import type { Notice } from '@dataflare/core/destinations/notices';
 import type { D1Database } from './env.ts';
 import { HttpError } from './http.ts';
+import type { BurnWindow, SignalOptions } from './observability/signal-alerts.ts';
 import type { Channels } from './reports.ts';
 
-export const WORKER_METRICS = ['error_rate', 'p99_ms', 'median_ms', 'requests', 'errors'] as const;
+export const WORKER_METRICS = [
+  'error_rate',
+  'p99_ms',
+  'median_ms',
+  'requests',
+  'errors',
+  'log_rate',
+  'metric_value',
+  'metric_samples',
+  'slo_burn',
+] as const;
 export type WorkerMetric = (typeof WORKER_METRICS)[number];
 export type Severity = 'critical' | 'error' | 'warning' | 'info';
 
-export interface WorkerAlertSpec {
+export interface WorkerAlertSpec extends SignalOptions {
   metric: WorkerMetric;
   op: 'above' | 'below';
   threshold: number;
@@ -46,13 +57,22 @@ export interface WorkerAlert {
   error: string | null;
 }
 
+export interface CheckContext {
+  from: number;
+  to: number;
+  spec: WorkerAlertSpec;
+  burn?: Reading['burn'];
+  transition: 'firing' | 'refresh' | 'resolved' | null;
+}
+
 /** What a check measured. */
 export interface Reading {
   value: number | null;
   requests: number;
   /** The Worker script or OTLP service read. */
   service: string | null;
-  source: 'cloudflare' | 'otlp' | null;
+  source: 'cloudflare' | 'otlp' | 'logs' | 'metrics' | null;
+  burn?: { short: BurnWindow; long: BurnWindow };
 }
 
 export const CHECK_INTERVAL_MS = 5 * 60_000;
@@ -146,7 +166,7 @@ export async function saveWorkerAlert(
        VALUES (?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)
        ON CONFLICT (project, id) DO UPDATE SET name = excluded.name, spec = excluded.spec,
          channels = excluded.channels, enabled = excluded.enabled, state = 'ok', started_at = NULL,
-         error = NULL, next_check_at = excluded.next_check_at, updated_at = excluded.updated_at`,
+         error = NULL, last_value=NULL,last_requests=NULL,last_checked_at=NULL, next_check_at = excluded.next_check_at, updated_at = excluded.updated_at`,
     )
     .bind(
       project,
@@ -175,26 +195,35 @@ export async function workerAlertHistory(
   project: string,
   id: string,
   since: number,
+  limit?: number,
+  offset = 0,
 ) {
   const { results } = await db
     .prepare(
-      'SELECT at, value, requests, fired, error FROM worker_alert_checks WHERE project = ? AND alert = ? AND at >= ? ORDER BY at',
+      'SELECT at, value, requests, fired, error, context FROM worker_alert_checks WHERE project = ? AND alert = ? AND at >= ? ORDER BY at DESC,rowid DESC LIMIT ? OFFSET ?',
     )
-    .bind(project, id, since)
+    .bind(project, id, since, limit === undefined ? -1 : limit + 1, offset)
     .all<{
       at: number;
       value: number | null;
       requests: number | null;
       fired: number;
       error: string | null;
+      context: string | null;
     }>();
-  return results.map((r) => ({ ...r, fired: r.fired === 1 }));
+  return results.map((r) => ({
+    ...r,
+    fired: r.fired === 1,
+    context: r.context ? (JSON.parse(r.context) as CheckContext) : null,
+  }));
 }
 
 /** Whether a reading crosses the alert's line. Rates and latencies need enough requests. */
 export function breached(spec: WorkerAlertSpec, reading: Reading): boolean {
   if (reading.value === null) return false;
-  const counts = spec.metric === 'requests' || spec.metric === 'errors';
+  const counts = ['requests', 'errors', 'log_rate', 'metric_value', 'metric_samples'].includes(
+    spec.metric,
+  );
   if (!counts && reading.requests < spec.minRequests) return false;
   return spec.op === 'above' ? reading.value > spec.threshold : reading.value < spec.threshold;
 }
@@ -215,10 +244,17 @@ const METRIC_LABELS: Record<WorkerMetric, string> = {
   median_ms: 'median latency',
   requests: 'requests',
   errors: 'failed requests',
+  log_rate: 'matching logs/min',
+  metric_value: 'metric value',
+  metric_samples: 'metric samples',
+  slo_burn: 'error budget burn',
 };
 
 export function formatMetric(metric: WorkerMetric, value: number | null): string {
   if (value === null) return 'n/a';
+  if (metric === 'slo_burn') return Number(value.toPrecision(5)) + '×';
+  if (metric === 'log_rate' || metric === 'metric_value')
+    return String(Number(value.toPrecision(6)));
   if (metric === 'error_rate') return `${Math.round(value * 1000) / 10}%`;
   if (metric === 'p99_ms' || metric === 'median_ms')
     return value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${Math.round(value)} ms`;
@@ -227,10 +263,22 @@ export function formatMetric(metric: WorkerMetric, value: number | null): string
 
 /** "error rate above 2% over 15 min" */
 export function describeWorkerAlert(spec: WorkerAlertSpec): string {
+  if (spec.slo) {
+    const goal = spec.slo.latencyMs ? `≤${spec.slo.latencyMs} ms` : 'availability';
+    return `${Number((spec.slo.target * 100).toFixed(6))}% ${goal} · burn above ${spec.threshold}× over both ${spec.slo.shortMinutes} and ${spec.windowMinutes} min`;
+  }
+  if (spec.series)
+    return `${spec.series.name} ${spec.metric === 'metric_samples' ? 'samples' : spec.series.aggregate} ${spec.op} ${spec.threshold} over ${spec.windowMinutes} min`;
+  if (spec.log)
+    return `${spec.log.minSeverity}+ logs/min${spec.log.contains ? ' containing ' + spec.log.contains : ''} ${spec.op} ${spec.threshold} over ${spec.windowMinutes} min`;
   const what = spec.endpoint
     ? `${spec.endpoint} ${METRIC_LABELS[spec.metric]}`
     : METRIC_LABELS[spec.metric];
   return `${what} ${spec.op} ${formatMetric(spec.metric, spec.threshold)} over ${spec.windowMinutes} min`;
+}
+
+function readingUnit(r: Reading) {
+  return r.source === 'logs' ? 'matching logs' : r.source === 'metrics' ? 'samples' : 'requests';
 }
 
 export function workerAlertNotice(
@@ -255,12 +303,12 @@ export function workerAlertNotice(
       {
         title: spec.endpoint ?? reading.service ?? project,
         value,
-        note: `${reading.requests.toLocaleString('en-US')} requests in the last ${spec.windowMinutes} min (${reading.source ?? 'no data'})`,
+        note: `${reading.requests.toLocaleString('en-US')} ${readingUnit(reading)} in the last ${spec.windowMinutes} min (${reading.source ?? 'no data'})`,
         link,
       },
     ],
     link,
-    linkLabel: 'Open the Worker',
+    linkLabel: 'Investigate this window',
     alert: {
       key: `${project}:worker:${a.id}`,
       name: a.name,
@@ -268,7 +316,7 @@ export function workerAlertNotice(
       status: firing ? 'firing' : 'resolved',
       severity: spec.severity,
       summary,
-      description: `${describeWorkerAlert(spec)}. ${reading.requests} requests in the window.`,
+      description: `${describeWorkerAlert(spec)}. ${reading.requests} ${readingUnit(reading)} in the window.`,
       startsAt: new Date(a.startedAt ?? now).toISOString(),
       endsAt: new Date(now + HOLD_MS).toISOString(),
       labels: {
@@ -290,6 +338,7 @@ export async function recordWorkerCheck(
   outcome: {
     state: WorkerAlertState;
     reading: Reading | null;
+    context: CheckContext;
     fired: boolean;
     error: string | null;
   },
@@ -299,7 +348,7 @@ export async function recordWorkerCheck(
   await db.batch([
     db
       .prepare(
-        'INSERT INTO worker_alert_checks (project, alert, at, value, requests, fired, error) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO worker_alert_checks (project, alert, at, value, requests, fired, error,context) VALUES (?, ?, ?, ?, ?, ?, ?,?)',
       )
       .bind(
         project,
@@ -309,6 +358,7 @@ export async function recordWorkerCheck(
         outcome.reading?.requests ?? null,
         outcome.fired ? 1 : 0,
         outcome.error,
+        JSON.stringify(outcome.context),
       ),
     db
       .prepare('DELETE FROM worker_alert_checks WHERE project = ? AND alert = ? AND at < ?')

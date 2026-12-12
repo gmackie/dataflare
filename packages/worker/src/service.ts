@@ -222,6 +222,12 @@ import {
 } from './observability/metrics.ts';
 import { approved, approvedTargets, verifyReceipt } from './observability/onboarding.ts';
 import {
+  checkRange,
+  signalOptions,
+  signalReading,
+  validateSignal,
+} from './observability/signal-alerts.ts';
+import {
   createProject,
   ensureTraceProject,
   getProject,
@@ -245,6 +251,7 @@ import {
   writeCachedSummary,
 } from './replays.ts';
 import {
+  type Channels,
   deleteSubscription,
   listSubscriptions,
   type ReportContext,
@@ -271,6 +278,7 @@ import {
 } from './transformations.ts';
 import {
   breached,
+  type CheckContext,
   deleteWorkerAlert,
   describeWorkerAlert,
   dueWorkerAlerts,
@@ -530,26 +538,28 @@ const BOARD_INPUTS = {
   deleteAlert: z.object({ project, id: z.string() }),
   checkAlertNow: z.object({ project, id: z.string() }),
   saveWorkerAlert: z.object({
+    ...signalOptions,
     project,
     id: z.string().optional().describe('Update this Worker alert; omit to create one.'),
     name: z.string().min(1).max(120),
     metric: z
       .enum(WORKER_METRICS)
       .describe(
-        'error_rate (failed / all requests), p99_ms or median_ms (latency), requests or errors (counts in the window).',
+        'Worker health, log_rate per minute, metric_value, metric_samples for absence, or slo_burn (both windows must exceed threshold).',
       ),
     op: z.enum(['above', 'below']).default('above'),
     threshold: z
       .number()
-      .min(0)
-      .describe('error_rate as a fraction (0.02 is 2%); latencies in ms; counts as numbers.'),
+      .describe(
+        'Fraction for error_rate, milliseconds for latency, matches/min for logs, or error budget multiplier for SLOs.',
+      ),
     windowMinutes: z
       .number()
       .int()
       .min(5)
       .max(1440)
       .default(15)
-      .describe('Minutes of data each check reads, ending now. Checks run every 5 minutes.'),
+      .describe('Window in minutes. Logs, series and SLOs use complete five-minute buckets.'),
     source: z
       .enum(['auto', 'cloudflare', 'otlp'])
       .default('auto')
@@ -576,6 +586,17 @@ const BOARD_INPUTS = {
     enabled: z.boolean().optional(),
   }),
   listWorkerAlerts: z.object({ project }),
+  alertHistory: z.object({
+    project,
+    id: z.string(),
+    limit: z
+      .int()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe('Most recent checks to return. Omit for a week.'),
+    offset: z.int().nonnegative().default(0).describe('Checks to skip from newest.'),
+  }),
   workerAlert: z.object({ project, id: z.string() }),
   capabilities: z.object({ project }),
 };
@@ -2306,7 +2327,7 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
 
   /** One Worker alert with its last week of checks. */
   async getWorkerAlert(input: unknown) {
-    const spec = inputs.workerAlert.parse(input);
+    const spec = inputs.alertHistory.parse(input);
     const ctx = await this.context(spec.project);
     const a = await getWorkerAlert(this.env.DB, ctx.project, spec.id);
     const history = await workerAlertHistory(
@@ -2314,15 +2335,51 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       ctx.project,
       a.id,
       Date.now() - 7 * DAY_MS,
+      spec.limit,
+      spec.offset,
     );
-    return { project: ctx.project, ...a, watches: describeWorkerAlert(a.spec), history };
+    const hasMore = spec.limit !== undefined && history.length > spec.limit;
+    if (hasMore) history.pop();
+    return {
+      hasMore,
+      project: ctx.project,
+      ...a,
+      watches: describeWorkerAlert(a.spec),
+      history: history.reverse().map((h) => ({
+        ...h,
+        links: h.context ? this.checkLinks(ctx.project, h.context) : null,
+      })),
+    };
   }
 
-  async saveWorkerAlert(input: unknown) {
-    const spec = inputs.saveWorkerAlert.parse(input);
-    const ctx = await this.context(spec.project);
-    const channels = spec.channels;
+  private checkLinks(project: string, c: CheckContext) {
+    const { spec, from, to } = c;
+    const scope = { project, from, to, service: spec.service };
+    return {
+      traces: this.link('traces', { ...scope, endpoint: spec.endpoint }),
+      logs: this.link('logs', { ...scope, severity: spec.log?.minSeverity, q: spec.log?.contains }),
+      ...(spec.series && {
+        metrics: this.link('metrics', {
+          ...scope,
+          name: spec.series.name,
+          label: spec.series.label,
+          value: spec.series.value,
+        }),
+      }),
+    };
+  }
+
+  private validateWorkerChannels(channels: Channels, shadow?: boolean) {
     const count = (channels.destinations?.length ?? 0) + (channels.emails?.length ?? 0);
+    if (shadow) {
+      if (count)
+        throw new HttpError(
+          400,
+          'Shadow checks cannot notify channels.',
+          'Supply channels: {} or turn off shadow mode.',
+        );
+      return;
+    }
     if (count === 0 || count > 5)
       throw new HttpError(
         400,
@@ -2335,27 +2392,22 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
         'Email is not set up on this Worker.',
         'Use a destination such as Alertmanager, PagerDuty or Slack.',
       );
-    const existing = spec.id ? await getWorkerAlert(this.env.DB, ctx.project, spec.id) : null;
-    const id = spec.id ?? newId('w');
+  }
+
+  async saveWorkerAlert(input: unknown) {
+    const spec = inputs.saveWorkerAlert.parse(input);
+    const ctx = await this.context(spec.project);
+    const { channels, project: _project, id: requestedId, name, enabled, ...rule } = spec;
+    validateSignal(rule, this.env);
+    this.validateWorkerChannels(channels, rule.shadow);
+    const existing = requestedId
+      ? await getWorkerAlert(this.env.DB, ctx.project, requestedId)
+      : null;
+    const id = requestedId ?? newId('w');
     await saveWorkerAlert(
       this.env.DB,
       ctx.project,
-      {
-        id,
-        name: spec.name,
-        spec: {
-          metric: spec.metric,
-          op: spec.op,
-          threshold: spec.threshold,
-          windowMinutes: spec.windowMinutes,
-          source: spec.source,
-          ...(spec.endpoint && { endpoint: spec.endpoint }),
-          minRequests: spec.minRequests,
-          severity: spec.severity,
-        },
-        channels,
-        enabled: spec.enabled ?? true,
-      },
+      { id, name, spec: rule, channels, enabled: enabled ?? true },
       existing,
       Date.now(),
     );
@@ -2387,14 +2439,19 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
     return due.length;
   }
 
-  private async workerReading(project: string, a: WorkerAlert, now: number): Promise<Reading> {
+  private async workerReading(
+    project: string,
+    a: WorkerAlert,
+    range: { from: number; to: number },
+  ): Promise<Reading> {
+    if (a.spec.log || a.spec.series || a.spec.slo) {
+      validateSignal(a.spec, this.env);
+      return signalReading(this.env, this.telemetry.logs, project, a.spec, range);
+    }
     const otlpOnly = Boolean(a.spec.endpoint) || a.spec.source === 'otlp';
-    const scope = await this.observabilityScope(
-      { project, from: now - a.spec.windowMinutes * 60_000, to: now },
-      { hosts: !otlpOnly },
-    );
+    const scope = await this.observabilityScope({ project, ...range }, { hosts: !otlpOnly });
     const h = await siteHealth(scope, { source: a.spec.source, endpoint: a.spec.endpoint });
-    const values: Record<WorkerMetric, number | null> = {
+    const values: Partial<Record<WorkerMetric, number | null>> = {
       error_rate: h.requests ? h.errors / h.requests : null,
       p99_ms: h.p99,
       median_ms: h.median,
@@ -2402,7 +2459,7 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       errors: h.errors,
     };
     return {
-      value: values[a.spec.metric],
+      value: values[a.spec.metric] ?? null,
       requests: h.requests,
       service: h.service,
       source: h.source,
@@ -2416,24 +2473,43 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
     fetcher?: typeof fetch,
   ) {
     const db = this.env.DB;
+    const range = checkRange(a.spec, now, this.telemetry.logs.freshnessSeconds);
+    const context: CheckContext = {
+      ...range,
+      spec: a.spec,
+      transition: null,
+    };
     let reading: Reading;
     try {
-      reading = await this.workerReading(project, a, now);
+      reading = await this.workerReading(project, a, range);
+      context.burn = reading.burn;
     } catch (err) {
-      const error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
-      await recordWorkerCheck(
-        db,
+      return this.indeterminate(
         project,
         a,
-        { state: 'errored', reading: null, fired: false, error },
         now,
+        context,
+        null,
+        err instanceof Error ? err.message : String(err),
       );
-      return { state: 'errored' as const, reading: null, notified: null, errors: [error] };
     }
+    if (reading.value === null && (a.spec.slo || a.spec.series))
+      return this.indeterminate(
+        project,
+        a,
+        now,
+        context,
+        reading,
+        'Insufficient observations. Check minimum traffic or use metric_samples to monitor missing data.',
+      );
     const firing = breached(a.spec, reading);
-    const { state, tell } = workerTransition(a.state === 'firing' ? 'firing' : 'ok', firing);
-    const startedAt = state === 'firing' ? (a.state === 'firing' ? a.startedAt : now) : a.startedAt;
-    const link = this.link('reports', { project });
+    const transition = workerTransition(a.state, firing);
+    context.transition = transition.tell;
+    const state = transition.state;
+    const tell = a.spec.shadow ? null : transition.tell;
+    const startedAt = state === 'firing' && a.state !== 'firing' ? now : a.startedAt;
+    const links = this.checkLinks(project, context);
+    const link = a.spec.log ? links.logs : (links.metrics ?? links.traces);
     const errors = tell
       ? await notifyChannels(
           { env: this.env, fetcher: fetcher ?? this.reportRunner().fetcher },
@@ -2451,11 +2527,41 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
         state,
         reading,
         fired: firing,
+        context,
         error: errors.length ? errors.join('; ').slice(0, 500) : null,
       },
       now,
     );
-    return { state, reading, notified: tell, errors };
+    return { state, reading, notified: tell, errors, context, links };
+  }
+
+  // Missing measurements must never manufacture a recovery or a second trigger.
+  private async indeterminate(
+    project: string,
+    a: WorkerAlert,
+    now: number,
+    context: CheckContext,
+    reading: Reading | null,
+    message: string,
+  ) {
+    const error = message.slice(0, 500);
+    const fired = a.state === 'firing';
+    const state = fired ? ('firing' as const) : ('errored' as const);
+    await recordWorkerCheck(
+      this.env.DB,
+      project,
+      a,
+      { state, reading, fired, error, context },
+      now,
+    );
+    return {
+      state,
+      reading,
+      notified: null,
+      errors: [error],
+      context,
+      links: this.checkLinks(project, context),
+    };
   }
 
   /**

@@ -1005,6 +1005,32 @@ function conformance(name: string, split: boolean) {
       });
     }
 
+    it('counts an entire log alert window using Basin and SQLite and adjusts for lake lag', async () => {
+      for (const app of [d1, lake]) {
+        const body = {
+          project: 'acme',
+          name: 'checkout failure',
+          service: 'acme',
+          metric: 'log_rate',
+          threshold: 0,
+          windowMinutes: 60,
+          log: { minSeverity: 'error', contains: 'payment failed' },
+          channels: {},
+          shadow: true,
+          enabled: false,
+        };
+        const { id } = await app.json<{ id: string }>('POST', '/api/worker-alerts', { body });
+        const check = await app.json<{
+          context: { to: number };
+          reading: { value: number };
+          state: string;
+        }>('POST', '/api/worker-alerts/' + id + '/check', { body: { project: 'acme' } });
+        assert.equal(check.state, 'firing');
+        assert.equal(check.reading.value, 1 / 60);
+        assert.ok(check.context.to <= Date.now() - (app === lake ? 120000 : 0));
+      }
+    });
+
     it('queries label-filtered metric points on real DataFusion', async () => {
       const point = {
         timeUnixNano: String(BigInt(Date.now() - 5000) * 1000000n),

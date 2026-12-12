@@ -309,10 +309,11 @@ export async function apiRouter(
         'DELETE /api/alerts/:id': 'Delete an alert (admin)',
         'POST /api/alerts/:id/check': 'Check an alert now, notifying on a change of state (admin)',
         'GET /api/worker-alerts?project=':
-          "Alerts on a site's Worker or OTLP service health, with their state",
-        'GET /api/worker-alerts/:id': 'A Worker alert with its last week of checks',
+          'Worker, log rate, metric, missing-data and SLO alerts with their state',
+        'GET /api/worker-alerts/:id':
+          'A signal alert with one week of check history, burn windows and investigation links',
         'POST /api/worker-alerts':
-          'Create a Worker alert (admin): { name, metric, op, threshold, windowMinutes, source, endpoint?, severity, channels }',
+          'Create a signal alert (admin). Use log_rate with log, metric_value or metric_samples with series, or slo_burn with slo. Use shadow:true and channels:{} for silent evaluation.',
         'PUT /api/worker-alerts/:id': 'Change a Worker alert (admin)',
         'DELETE /api/worker-alerts/:id': 'Delete a Worker alert (admin)',
         'POST /api/worker-alerts/:id/check': 'Check a Worker alert now (admin)',

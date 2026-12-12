@@ -1027,7 +1027,7 @@ const ALL_TOOLS: ToolDefinition[] = [
     name: 'save_worker_alert',
     title: 'Create or change a Worker alert',
     description:
-      'Alert on the health of the service behind a site, checked every 5 minutes over a sliding window: { name, metric: "error_rate" | "p99_ms" | "median_ms" | "requests" | "errors", op: "above" | "below", threshold, windowMinutes, source: "auto" | "cloudflare" | "otlp", endpoint?, severity, channels }. error_rate is a fraction (0.02 = 2%). It notifies when it starts firing and when it resolves; Alertmanager destinations are re-posted while it fires and PagerDuty gets trigger/resolve with one dedup key. Find endpoint names in worker_health app.endpoints.',
+      'Check every five minutes. Choose a Worker metric, log_rate with log {minSeverity, contains?}, metric_value or metric_samples with series {name, label?, value?, aggregate?}, or slo_burn with slo {target, shortMinutes, latencyMs?}. For silence use metric_samples below 1. SLOs require both windows above the burn threshold. Use shadow:true with channels:{} to record without paging. Otherwise send transitions to configured channels and refresh Alertmanager while firing.',
     input: inputs.saveWorkerAlert,
     scope: 'admin',
     run: (s, a) => s.saveWorkerAlert(a),
@@ -1040,6 +1040,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     input: inputs.listWorkerAlerts,
     scope: 'read',
     run: (s, a) => s.listWorkerAlerts(a),
+  },
+  {
+    name: 'get_worker_alert',
+    title: 'Investigate an alert',
+    description:
+      'Read a project alert and its last week of checks, burn windows and time-bounded links to traces, logs and metrics.',
+    input: inputs.alertHistory,
+    scope: 'read',
+    run: (s, a) => s.getWorkerAlert(a),
   },
   {
     name: 'check_worker_alert',

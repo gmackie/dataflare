@@ -333,8 +333,7 @@ export interface LogQuery extends TelemetryFilter {
   limit: number;
 }
 
-/** Log records in a range, newest first, with the filters given. */
-export function logSearchSql(d: Dialect, q: LogQuery): string {
+function logWhere(d: Dialect, q: Omit<LogQuery, 'limit'>): string {
   const where = [
     `project = ${d.str(q.project)}`,
     `ts_ms >= ${d.num(q.from)}`,
@@ -345,9 +344,19 @@ export function logSearchSql(d: Dialect, q: LogQuery): string {
   if (q.traceId) where.push(`trace_id = ${d.str(q.traceId)}`);
   if (q.text) where.push(d.containsIgnoreCase('body', q.text));
   matchAttribute(d, q, where);
+  return where.join(' AND ');
+}
+
+/** Count the full window, independent of the log explorer page size. */
+export function logCountSql(d: Dialect, q: Omit<LogQuery, 'limit'>): string {
+  return `SELECT COUNT(*) AS matches FROM ${d.table('logs')} WHERE ${logWhere(d, q)}`;
+}
+
+/** Log records in a range, newest first, with the filters given. */
+export function logSearchSql(d: Dialect, q: LogQuery): string {
   return `SELECT ts_ms, observed_ms, severity_number, severity, body, service, trace_id, span_id, attributes, resource
 FROM ${d.table('logs')}
-WHERE ${where.join(' AND ')}
+WHERE ${logWhere(d, q)}
 ORDER BY ts_ms DESC, observed_ms DESC, service, severity_number, trace_id, span_id, body, attributes, resource
 LIMIT ${d.num(q.limit)}${q.offset ? ` OFFSET ${d.num(q.offset)}` : ''}`;
 }

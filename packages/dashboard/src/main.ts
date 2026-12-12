@@ -28,6 +28,7 @@ import { productPage } from './pages/product.ts';
 import { replaysPage } from './pages/replays.ts';
 import { revenuePage } from './pages/revenue.ts';
 import { accessSignIn, keyScreen, settingsPage } from './pages/settings.ts';
+import { signalAlertsPage } from './pages/signal-alerts.ts';
 import { sitesPage } from './pages/sites.ts';
 import { usagePage } from './pages/usage.ts';
 import { webPage } from './pages/web.ts';
@@ -43,6 +44,7 @@ interface PageDef {
 
 const PAGES: Record<string, PageDef> = {
   services: { label: 'Services', icon: 'gauge', render: servicesPage },
+  'signal-alerts': { label: 'Alerts', icon: 'alert', render: signalAlertsPage },
   metrics: { label: 'Metrics', icon: 'insights', render: metricsPage },
   traces: { label: 'Traces', icon: 'paths', render: tracesPage },
   logs: { label: 'Logs', icon: 'events', render: logsPage },
@@ -83,7 +85,7 @@ const GROUPS: { label: string; pages: string[] }[] = [
       'errors',
     ],
   },
-  { label: 'Observability', pages: ['services', 'traces', 'logs', 'metrics'] },
+  { label: 'Observability', pages: ['services', 'traces', 'logs', 'metrics', 'signal-alerts'] },
   { label: 'Release', pages: ['flags', 'experiments'] },
   { label: 'Data', pages: ['events', 'pipelines', 'sql', 'usage'] },
 ];
