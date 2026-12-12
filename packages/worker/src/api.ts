@@ -161,6 +161,10 @@ export async function apiRouter(
           'Every project side by side: visitors, pageviews and trend vs the previous period',
         'GET /api/observability?project=&from=-24h':
           "The site's Worker: requests, failures, median/p99 latency and recent traces (Cloudflare Workers Observability, else OTLP spans)",
+        'GET /api/observability/dependencies?project=&from=-1h&to=':
+          'Service dependencies from stored client spans, up to one day.',
+        'GET /api/observability/events?project=&trace_id=&session_id=&from=&to=':
+          'Event links for one trace or session.',
         'GET /api/observability/traces?project=&service=&endpoint=&status=&min_ms=&attribute=&value=&from=&to=&limit=&offset=':
           'Find OTLP traces by matching spans, newest first. Open one by trace ID.',
         'GET /api/observability/traces/:id?project=&from=&to=':
@@ -594,6 +598,12 @@ export async function apiRouter(
   );
   r.get('/api/sites', async ({ url }) => json(await service.sites(params(url))));
   r.get('/api/observability', async ({ url }) => json(await service.observability(params(url))));
+  r.get('/api/observability/dependencies', async ({ url }) =>
+    json(await service.serviceMap(params(url))),
+  );
+  r.get('/api/observability/events', async ({ url }) =>
+    json(await service.eventLinks(params(url))),
+  );
   r.get('/api/observability/traces', async ({ url }) => json(await service.traces(params(url))));
   r.get('/api/observability/traces/:id', async ({ url, params: p }) =>
     json(await service.trace({ ...params(url), trace_id: p.id })),

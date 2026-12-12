@@ -555,7 +555,8 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
                   traceId,
                   spanId,
                   name: 'Checkout.confirm',
-                  kind: 2,
+                  attributes: [{ key: 'peer.service', value: { stringValue: 'PaymentGateway' } }],
+                  kind: 3,
                   startTimeUnixNano: nanos(now),
                   endTimeUnixNano: nanos(now + 700),
                   status: { code: 2, message: 'Card unavailable' },
@@ -591,16 +592,37 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
         },
       ],
     });
+    await api('POST', '/api/import', {
+      project,
+      events: [
+        {
+          id: 'visit-checkout',
+          event: 'checkout_started',
+          ts: now,
+          distinct_id: 'shopper',
+          session_id: 'shop-session',
+          props: { $trace_id: traceId },
+        },
+      ],
+    });
     const page = await context.newPage();
     try {
       await page.goto(`${server.glassUrl}/app#key=dev-admin-key`);
       await page.locator('.shell').waitFor();
       await page.goto(`${server.glassUrl}/app#/services?project=${project}&from=-1h`);
+      await page.getByRole('link', { name: 'Service map · last hour' }).click();
+      await page.getByText('PaymentGateway', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Service health' }).click();
       await page.getByRole('link', { name: 'Find failed spans' }).click();
       await page.getByLabel('Minimum ms').fill('600');
       await page.locator('.signal-filters button').click();
       await page.getByRole('link', { name: 'Checkout.confirm' }).click();
       await page.getByText('Card unavailable', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Linked events' }).click();
+      await page.getByText('checkout_started', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Activity', exact: true }).click();
+      await page.getByRole('cell', { name: 'shop-session', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Trace', exact: true }).click();
       await page.getByRole('link', { name: 'Trace logs' }).click();
       await page.getByText('Retry checkout', { exact: true }).waitFor();
       assert.equal(await page.getByText('Started payment').count(), 0);

@@ -523,10 +523,21 @@ function peopleAndSessions(d: IssueDetail): HTMLElement {
     : empty('No one in this range.');
   const sessions = d.occurrences.length
     ? table(
-        ['When', 'Page', 'Replay'],
+        ['When', 'Page', 'Activity', 'Replay'],
         d.occurrences.map((o) => [
           h('span', { class: 'nowrap' }, dateTime(o.at)),
           h('span', { class: 'truncate', title: o.url }, pathOf(o.url)),
+          h(
+            'a',
+            {
+              href: href('traces/events', {
+                session_id: o.session,
+                from: String(Date.parse(o.at) - 3600000),
+                to: String(Date.parse(o.at) + 3600000),
+              }),
+            },
+            'Events and traces',
+          ),
           replayCell(o.replay),
         ]),
       )

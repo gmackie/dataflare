@@ -122,6 +122,7 @@ function fixture(now: number) {
           url: `https://acme.com${page}${utm}`,
           referrer: i === 0 ? sources[u % sources.length] : `https://acme.com${visited[i - 1]}`,
           title: page,
+          props: { $trace_id: PLAIN_TRACE },
         });
       }
       if (u % 5 === 0)
@@ -238,7 +239,7 @@ function otlpTraces(now: number) {
                 ],
               }),
               span(PLAIN_TRACE, 2, 1, 'kv.get', 599_990, 7, {
-                attributes: [text('kv.key', "plan's")],
+                attributes: [text('kv.key', "plan's"), text('peer.service', 'edge-kv')],
               }),
               span(EVENT_TRACE, 4, null, 'GET /docs', 300_000, 20),
               span(EVENT_TRACE, 5, 4, 'render', 299_995, 9, {
@@ -1018,6 +1019,17 @@ function conformance(name: string, split: boolean) {
         );
         assert.ok(Number(rows[0]!.n) > 0);
         assert.ok(tables.includes(source));
+        const deps = await app.json<{
+          edges: { caller: string; callee: string | null; calls: number }[];
+        }>('GET', '/api/observability/dependencies?project=acme');
+        assert.ok(
+          deps.edges.some((e) => e.caller === 'acme' && e.callee === 'edge-kv' && e.calls === 1),
+        );
+        const linked = await app.json<{ events: { traceId: string; session: string }[] }>(
+          'GET',
+          '/api/observability/events?project=acme&session_id=dev-0-s0',
+        );
+        assert.ok(linked.events.some((e) => e.traceId === PLAIN_TRACE));
         const found = await app.json<{ traces: { traceId: string; matches: number }[] }>(
           'GET',
           '/api/observability/traces?project=acme&service=acme&endpoint=pricing&min_ms=40&attribute=http.route&value=%2Fpricing',

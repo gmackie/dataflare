@@ -591,3 +591,155 @@ describe('worker observability', () => {
     assert.equal(orphans[0]!.durationMs, 0);
   });
 });
+
+describe('service dependencies and session context', () => {
+  it('distinguishes observed, declared and missing peers without borrowing other projects', async () => {
+    const t = await setup();
+    const add = t.db.sqlite.prepare(
+      "INSERT INTO spans(project,trace_id,span_id,parent_id,service,name,start_ms,duration_ms,status,attributes) VALUES(?,?,?,?,?,'fetch',?,?,?,?)",
+    );
+    function span(project: string, id: number, parent: number, service: string, peer?: string) {
+      add.run(
+        project,
+        TRACE,
+        hex(id, 16),
+        parent ? hex(parent, 16) : '',
+        service,
+        NOW - 5000,
+        id * 10,
+        id === 2 ? 'error' : 'ok',
+        JSON.stringify({ 'span.kind': parent ? 'server' : 'client', 'peer.service': peer }),
+      );
+    }
+    span('shop', 1, 0, 'checkout', 'wrong');
+    span('shop', 2, 1, 'payments');
+    span('shop', 3, 1, 'payments');
+    span('shop', 4, 0, 'checkout', 'inventory');
+    span('shop', 5, 0, 'checkout');
+    span('api', 6, 5, 'private');
+    for (const [id, attrs] of [
+      [7, { 'db.system.name': 'redis', 'server.address': 'cache.test' }],
+      [8, { 'server.address': 'api.test' }],
+      [9, { 'server.address': 'https://api.test/?secret=unsafe' }],
+    ] as const)
+      add.run(
+        'shop',
+        TRACE,
+        hex(id, 16),
+        '',
+        'checkout',
+        NOW - 5000,
+        10,
+        'ok',
+        JSON.stringify({ 'span.kind': 'client', ...attrs }),
+      );
+    const path = '/api/observability/dependencies?project=shop';
+    const result = await t.json<{
+      edges: {
+        callee: string | null;
+        calls: number;
+        meanMs: number;
+        failed: number;
+        evidence: string;
+      }[];
+    }>('GET', path, { key: READ });
+    assert.equal(result.edges.length, 6);
+    assert.equal(result.edges.find((e) => e.callee === 'redis')?.evidence, 'database');
+    assert.equal(result.edges.find((e) => e.callee === 'api.test')?.evidence, 'host');
+    assert.doesNotMatch(JSON.stringify(result.edges), /unsafe/);
+    assert.deepEqual(
+      result.edges.find((e) => e.callee === 'payments'),
+      {
+        caller: 'checkout',
+        callee: 'payments',
+        calls: 1,
+        failed: 1,
+        meanMs: 10,
+        evidence: 'server',
+        traceId: TRACE,
+      },
+    );
+    assert.equal(result.edges.find((e) => e.callee === 'inventory')?.evidence, 'peer');
+    assert.equal(result.edges.find((e) => e.evidence === 'unknown')?.callee, null);
+    assert.equal((await t.call('GET', path + '&from=-2d')).status, 400);
+    assert.equal((await t.call('GET', path, { key: null })).status, 401);
+    const rpc = await t.json<{ result: { structuredContent: unknown } }>('POST', '/mcp', {
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'service_map', arguments: { project: 'shop' } },
+      },
+    });
+    assert.deepEqual((rpc.result.structuredContent as typeof result).edges, result.edges);
+  });
+  it('joins an exception, session and replay in both directions without returning payloads', async () => {
+    const t = await setup();
+    for (const project of ['shop', 'api'])
+      await t.json('POST', '/api/import', {
+        body: {
+          project,
+          events: [
+            wire('$exception', {
+              props: { message: 'private failure', $trace_id: TRACE, $release: '1.2.3' },
+            }),
+            wire('next_screen', { props: { $trace_id: 'bad', private: 'hidden' } }),
+          ],
+        },
+      });
+    const path = '/api/observability/events?project=shop';
+    const byTrace = path + '&trace_id=' + TRACE.toUpperCase();
+    const read = async (url: string) =>
+      (
+        await t.json<{
+          events: {
+            issue: string | null;
+            replay: string | null;
+            traceId: string | null;
+            session: string;
+            release: string;
+          }[];
+        }>('GET', url, { key: READ })
+      ).events;
+    const first = await read(byTrace);
+    assert.equal(first.length, 1);
+    assert.ok(first[0]?.issue);
+    assert.equal(first[0]?.release, '1.2.3');
+    assert.equal(first[0]?.session, 'session-1');
+    assert.equal(first[0]?.replay, null);
+    t.db.sqlite
+      .prepare(
+        "INSERT INTO replays(project,session_id,distinct_id,started_at,ended_at) VALUES ('shop','session-1','device-1',?,?)",
+      )
+      .run(NOW - 15000, NOW);
+    const session = await read(path + '&session_id=session-1');
+    assert.equal(session.length, 2);
+    assert.ok(session.every((e) => e.replay?.includes('replays/session-1')));
+    assert.equal(session.filter((e) => e.traceId === TRACE).length, 1);
+    assert.doesNotMatch(JSON.stringify(session), /private|hidden|device-1|bad/);
+    assert.deepEqual(await read(path + '&session_id=%27'), []);
+    for (const url of [
+      path,
+      byTrace + '&session_id=x',
+      path + '&trace_id=bad',
+      byTrace + '&from=-32d',
+    ])
+      assert.equal((await t.call('GET', url)).status, 400);
+    const rpc = await t.json<{ result: { structuredContent: { events: unknown[] } } }>(
+      'POST',
+      '/mcp',
+      {
+        body: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'telemetry_events',
+            arguments: { project: 'shop', session_id: 'session-1' },
+          },
+        },
+      },
+    );
+    assert.deepEqual(rpc.result.structuredContent.events, session);
+  });
+});

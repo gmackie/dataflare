@@ -249,3 +249,29 @@ For read-only SQL, use the table names returned in `tables`. D1 exposes
 Filter by project and time (`start_ms` for spans, `ts_ms` for logs).
 Deployment read keys can access multiple projects. Only share them with
 operators trusted for the whole deployment.
+
+## Service dependencies and linked events
+
+Open **Services → Service map** for the last hour. Use up to 24 hours with
+`GET /api/observability/dependencies?project=shop&from=-1h` or MCP
+`service_map`. Each stored client span counts once. A direct server child in
+the same project and trace identifies the destination. Otherwise the map
+labels the available hint (declared peer, database type or server address).
+A database type can cover several instances. Missing children, sampling and
+time boundaries can leave peers unresolved. Failure counts include either
+end of the call. The map shows the 100 busiest edges and an example trace
+for each. D1 counts reflect its retained sample.
+
+Open **Linked events** from a trace, or **Session activity** from a replay.
+Issue occurrences and recent events on a person also link to session activity.
+The read API `GET /api/observability/events` and MCP `telemetry_events`
+require one of `trace_id` and `session_id`. Supply the project and a time
+range of up to 31 days (default one hour). Results include the newest 100
+events and a truncation flag. Narrow the window to inspect older activity.
+
+The browser must supply trace context for these joins. A session can link
+many traces. Trace events can link to a release, exception issue or recorded
+replay when available. The query uses exact identifiers within one project.
+It never infers matches by timestamp, person or URL. Deployment-wide read
+keys still require trusted operators. These filters do not grant tenant-level
+access to a shared deployment.

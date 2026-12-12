@@ -951,12 +951,23 @@ function groupsPanel(groups: NonNullable<Person['groups']>): HTMLElement {
 function recentEventsPanel(p: Person): HTMLElement {
   const body = p.recentEvents.length
     ? table(
-        ['Time', 'Event', 'Page', 'Properties'],
+        ['Time', 'Event', 'Page', 'Properties', 'Activity'],
         p.recentEvents.map((e) => [
           h('span', { class: 'muted' }, dateTime(e.time)),
           h('span', { class: 'event-pill' }, e.event),
           e.path,
           h('span', { class: 'muted cell-clip' }, preview(e.properties)),
+          h(
+            'a',
+            {
+              href: href('traces/events', {
+                session_id: e.session,
+                from: String(Date.parse(e.time) - 3600000),
+                to: String(Date.parse(e.time) + 3600000),
+              }),
+            },
+            'Session',
+          ),
         ]),
       )
     : empty('No events in the last 90 days.');

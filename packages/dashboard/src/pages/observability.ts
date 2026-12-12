@@ -1,3 +1,4 @@
+import type { Dependency, EventLink } from '@dataflare/core/correlation';
 import type { ObservabilityResult, TraceResult } from '@dataflare/core/observability';
 import type { LogsResult, TraceSearchResult } from '@dataflare/core/telemetry';
 import { api } from '../api.ts';
@@ -111,9 +112,67 @@ function services(r: ObservabilityResult) {
   ];
 }
 
-export function servicesPage() {
+const evidenceLabels = {
+  server: 'Server span',
+  peer: 'Declared peer',
+  database: 'Database type',
+  host: 'Server address',
+  unknown: 'Unresolved',
+};
+
+function serviceMapPage() {
   return [
-    pageHeader('Services', 'Worker and application health for this project.'),
+    pageHeader(
+      'Service map',
+      'Client calls in this project. Choose up to 24 hours.',
+      h('a', { href: href('services') }, 'Service health'),
+    ),
+    later(
+      async () => {
+        const data = await api.get<{
+          edges: Dependency[];
+          store: string;
+          sql: string[];
+          truncated: boolean;
+        }>('/api/observability/dependencies', scope());
+        return panel(
+          'Dependencies',
+          data.edges.length
+            ? table(
+                ['Caller', 'Destination', 'Evidence', 'Calls', 'Failures', 'Mean', 'Example'],
+                data.edges.map((e) => [
+                  h('a', { href: href('traces', { service: e.caller }) }, e.caller),
+                  e.callee ?? 'Unknown',
+                  evidenceLabels[e.evidence],
+                  String(e.calls),
+                  badge(String(e.failed), e.failed > 0),
+                  ms(Math.round(e.meanMs * 100) / 100),
+                  traceLink(e.traceId, 'Trace'),
+                ]),
+                { numeric: [3, 4, 5] },
+              )
+            : empty('No client spans were stored in this period.'),
+          {
+            sql: data.sql,
+            subtitle: `${data.truncated ? 'Top 100 dependencies. ' : ''}${data.store === 'lake' ? 'Lake results can lag.' : 'Counts reflect retained D1 spans.'} A client call counts once, even with multiple server spans.`,
+          },
+        );
+      },
+      'Reading dependencies',
+      'table',
+    ),
+  ];
+}
+
+export function servicesPage(route?: Route) {
+  if (route?.rest[0] === 'map') return serviceMapPage();
+
+  return [
+    pageHeader(
+      'Services',
+      'Worker and application health for this project.',
+      h('a', { href: href('services/map', { from: '-1h', to: null }) }, 'Service map · last hour'),
+    ),
     later(
       async () => services(await api.get<ObservabilityResult>('/api/observability', scope())),
       'Loading service health',
@@ -343,12 +402,91 @@ function waterfall(trace: TraceResult) {
     ],
     {
       subtitle: `Read from ${trace.store ?? trace.source}. A retained trace can be incomplete.`,
-      actions: trace.traceId.length === 32 ? logLink(trace.traceId) : null,
+      actions:
+        trace.traceId.length === 32
+          ? h(
+              'div',
+              { class: 'signal-links' },
+              logLink(trace.traceId),
+              h(
+                'a',
+                {
+                  href: href('traces/events', {
+                    trace_id: trace.traceId,
+                    from: String(trace.start - 3600000),
+                    to: String(trace.start + trace.durationMs + 3600000),
+                  }),
+                },
+                'Linked events',
+              ),
+            )
+          : null,
     },
   );
 }
 
+function eventRow(e: EventLink, trace: string | null) {
+  return [
+    stamp(e.time),
+    e.event,
+    e.release ?? '—',
+    trace
+      ? h(
+          'a',
+          {
+            href: href('traces/events', {
+              session_id: e.session,
+              from: String(e.time - 3600000),
+              to: String(e.time + 3600000),
+            }),
+          },
+          'Activity',
+        )
+      : e.session,
+    e.traceId ? traceLink(e.traceId, 'Trace') : '—',
+    e.issue ? h('a', { href: href('errors/' + encodeURIComponent(e.issue)) }, 'Issue') : '—',
+    e.replay ? h('a', { href: e.replay.slice(e.replay.indexOf('#')) }, 'Watch') : '—',
+  ];
+}
+
+function eventLinksPage(route: Route) {
+  const trace = route.params.get('trace_id');
+  const session = route.params.get('session_id');
+  return [
+    pageHeader(trace ? 'Linked events' : 'Session activity', trace ?? session ?? ''),
+    later(
+      async () => {
+        const data = await api.get<{
+          events: EventLink[];
+          sql: string[];
+          summary: string;
+          truncated: boolean;
+        }>('/api/observability/events', { ...scope(), trace_id: trace, session_id: session });
+        return panel(
+          'Product events',
+          data.events.length
+            ? table(
+                ['Time', 'Event', 'Release', 'Session', 'Trace', 'Error', 'Replay'],
+                data.events.map((e) => eventRow(e, trace)),
+              )
+            : empty('No matching events. Check the time range and browser trace context.'),
+          {
+            sql: data.sql,
+            subtitle:
+              data.summary +
+              (data.truncated ? ' Showing the latest 100. Narrow the time range.' : ''),
+          },
+        );
+      },
+      'Reading linked activity',
+      'table',
+    ),
+  ];
+}
+
 export function tracesPage(route: Route) {
+  if (route.rest[0] === 'events') return eventLinksPage(route);
+
   const id = route.rest[0];
   if (!id) return searchPage(route);
   return [
