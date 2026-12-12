@@ -7,7 +7,7 @@ Open a site and tap **Paths (Sankey)**, or open `dataflare-mobile:///?report=pat
 In Preflight, configure `EXPO_PUBLIC_KVWN_DSN` with the public DSN for `dataflare-mobile`.
 An internal or beta build uses the staging DSN and sends its anonymous app-open event to
 `dataflare-staging`. A store build uses the production DSN and sends that event to
-`dataflare`. Set `EXPO_PUBLIC_DATAFLARE=off` to disable the app-open event.
+`dataflare`. Either `EXPO_PUBLIC_DATAFLARE=off` or `EXPO_PUBLIC_DATAFLARE_ANALYTICS=off` disables all usage events and install ID access. KVWN crash reporting is configured separately by the DSN. An invalid nonempty DSN disables both routes. With a valid DSN alone, only an app open is sent with a process-local ID and no connection state.
 
 Swipe across the chart for later steps, then tap a step for arrivals and drop-offs or a band for its person count, share and average transition time. **Pages + events** includes custom events. **Top paths** ranks whole journeys by people. Each analysis follows the first path per person in the selected period, up to four steps in one session.
 
@@ -40,6 +40,6 @@ The Expo Router entry, native-stack layout, React Query provider, SecureStore in
 
 ## App analytics
 
-The Observe build sends anonymous usage to the `dataflare` project on Observe. It counts opening the app, successful report views, path drill-downs and connection attempts and outcomes. Reports distinguish demo from live data and record whether any data was present. The selected site, URL, key, path labels and report contents stay on the device. A random install ID is stored separately from the connection. Backgrounding the app flushes queued events.
+The Observe build sends anonymous usage to the DSN-selected project on Observe (default `dataflare` without a DSN). It counts opening the app, successful report views, path drill-downs and connection attempts and outcomes. Reports distinguish demo from live data and record whether any data was present. The selected site, URL, key, path labels and report contents stay on the device. A random install ID is stored separately from the connection. Backgrounding the app flushes queued events.
 
 Build with `EXPO_PUBLIC_DATAFLARE_WORKER_URL=https://observe.gmac.io` for the owner's configuration. Set `EXPO_PUBLIC_DATAFLARE_ANALYTICS=off` to disable collection, or `verification` for an instrumented test build. Development builds of this configuration also label their events as verification. Ordinary usage charts filter those visits out.

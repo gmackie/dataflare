@@ -158,9 +158,11 @@ total for spans. Keep the existing 365-day Iceberg retention during the
 shadow archive. Logs continue to use their existing Iceberg retention.
 
 Dataflare’s `lake-maintain` workflow runs the Observe archive every day at
-03:17 UTC. It exports the UTC day that ended at least 24 hours earlier and
-exports it as 24 hourly Parquet files and checks each MinIO object before the
-archive job succeeds. Run the same workflow
+03:17 UTC. It exports the UTC day two days before the run date. It also
+re-exports days seven and 28 days before the run date to capture late spans.
+The first archived date is 2026-12-09. Each pass pins one Iceberg snapshot
+and starts a fresh process for each hour. It publishes a daily manifest
+only after all 24 hours pass readback. Run the same workflow
 with `workflow_dispatch` to retry that day.
 
 For a manual backfill, run a bounded export with the Basin Catalog account ID and bucket in
@@ -175,12 +177,26 @@ uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with bot
   --bucket dataflare-observe-span-archive --endpoint http://127.0.0.1:9010
 ```
 
-The exporter reads a fixed Iceberg snapshot and writes immutable Parquet.
-It checks the downloaded object's SHA-256, row count, and one trace's rows
-before reporting success. Reruns of the same content reuse the same object.
-A changed source snapshot can produce another archive object for the window.
-For restore, choose the verified export for the window and filter the
-Parquet on `trace_id`.
+For a full day, pass `--day` with UTC midnight boundaries exactly one day
+apart. Use `--snapshot` to repeat a particular Iceberg snapshot while it
+remains available. A missing snapshot or empty hour fails the run. Each
+hourly object lives under `spans/<start>-<end>/<sha256>.parquet`. The job
+checks the downloaded checksum and row count and compares all rows for
+a sampled trace. Identical content reuses the object across snapshots.
+
+Daily manifests live under `spans/manifests/<start>-<end>/` using the
+source snapshot timestamp, snapshot ID and manifest SHA-256. Each includes
+the table, coverage, snapshot, 24 object keys, checksums, bytes, rows and
+trace restore counts. Keep the workflow's manifest key and digest. For a
+restore, select the newest verified snapshot by timestamp for that UTC day,
+verify the JSON digest, and use only its listed objects. Verify hourly
+checksums before filtering on `trace_id`. Never concatenate revisions or
+include orphaned objects from an interrupted pass. Older archives with
+snapshot-prefixed Parquet filenames remain readable.
+
+The final scheduled pass is a checkpoint. It cannot detect arrivals after
+that pass. Repeat affected days manually after delayed upstream replays
+and reconcile against the live source before any retention change.
 
 Enable automated expiration and shorten Iceberg span retention only after
 the archive has verified coverage, including late arrivals, and the
