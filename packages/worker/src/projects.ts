@@ -78,6 +78,25 @@ export async function createProject(
   return (await getProject(db, input.id))!;
 }
 
+// An onboarding retry must never reset an existing site's name, origins or settings.
+export async function ensureTraceProject(db: D1Database, project: string, worker: string) {
+  const result = await db
+    .prepare(
+      'INSERT INTO projects (id, name, created_at, settings) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING',
+    )
+    .bind(project, project, Date.now(), JSON.stringify({ worker }))
+    .run();
+  cache.delete(project);
+  const existing = await getProject(db, project);
+  if (existing?.settings.worker !== worker)
+    throw new HttpError(
+      409,
+      'Conflicting Worker assignment',
+      'Review project settings before onboarding.',
+    );
+  return result.meta.changes === 1;
+}
+
 /** Replace a project's settings (already validated). */
 export async function saveSettings(
   db: D1Database,

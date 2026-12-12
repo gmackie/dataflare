@@ -41,6 +41,7 @@ ${EVENT_DOCUMENTATION_GUIDE}
 ## Query (MCP)
 
 MCP endpoint: ${base}/mcp (Streamable HTTP, header "Authorization: Bearer <key>").
+Start with list_onboarding_targets for approved event and trace onboarding. MCP Apps can display verification results.
 stdio clients: \`npx @gmacko/dataflare-cli mcp\` in a project set up with \`dataflare init\`.
 
 Tools:

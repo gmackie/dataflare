@@ -84,6 +84,7 @@ import {
   FRAMEWORKS,
   type Framework,
 } from '@dataflare/core/instrument';
+import { destination, stageInput } from '@dataflare/core/observe';
 import { analyseReplays } from '@dataflare/core/replay-analysis';
 import {
   clock,
@@ -196,7 +197,7 @@ import {
   scheduleFlagChange,
 } from './flags.ts';
 import { HttpError } from './http.ts';
-import { clearGroupTypeCache, upsertPerson } from './ingest.ts';
+import { clearGroupTypeCache, ingestBatch, upsertPerson } from './ingest.ts';
 import { DEFAULT_INSIGHTS } from './insight-defaults.ts';
 import {
   deleteSourcemaps,
@@ -210,10 +211,13 @@ import {
   uploadSourcemap,
 } from './issues.ts';
 import { fetchLatestVersion } from './latest.ts';
+import { traceDelivery } from './observability/delivery.ts';
 import { siteHealth, siteObservability, siteTrace } from './observability/index.ts';
 import { searchLogs } from './observability/logs.ts';
+import { approved, approvedTargets, verifyReceipt } from './observability/onboarding.ts';
 import {
   createProject,
+  ensureTraceProject,
   getProject,
   listProjects,
   type Project,
@@ -1268,6 +1272,9 @@ export const inputs = {
     minimumDays: z.number().min(0).optional(),
     aggregateBy: z.string().optional(),
   }),
+  listOnboardingTargets: z.strictObject({}),
+  observeStage: stageInput,
+  captureApprovedEvent: stageInput.extend({ event: z.string(), id: z.uuid() }),
   createProject: z.object({
     id: z.string().describe('Lowercase id, e.g. "acme-web".'),
     name: z.string().optional(),
@@ -4830,6 +4837,129 @@ WHERE project = ${d.str(project)} AND session_id = ${d.str(row.session_id)} AND 
       projects,
       summary: `${projects.length} project${projects.length === 1 ? '' : 's'}: ${projects.map((p) => p.id).join(', ') || 'none'}.`,
     };
+  }
+
+  onboardingProject?: string;
+
+  listOnboardingTargets(input: unknown) {
+    inputs.listOnboardingTargets.parse(input);
+    const targets = approvedTargets(this.env).filter(
+      (t) => !this.onboardingProject || t.project === this.onboardingProject,
+    );
+    return {
+      targets: targets.map(destination),
+      endpoint: this.baseUrl + '/otlp/v1/traces',
+      protocol: 'http/json',
+    };
+  }
+
+  private onboardingTarget(input: unknown) {
+    const { stage, project } = inputs.observeStage.parse(input);
+    const policy = approved(this.env, project);
+    if (policy.stage !== stage || (this.onboardingProject && this.onboardingProject !== project))
+      throw new HttpError(403, 'Outside this Observe grant');
+    return policy;
+  }
+
+  async captureApprovedEvent(input: unknown) {
+    const { event, id, ...args } = inputs.captureApprovedEvent.parse(input);
+    const target = this.onboardingTarget(args);
+    const actor = this.auditActor;
+    if (!actor || !['admin', 'onboard'].includes(actor.scope) || !target.events.includes(event))
+      throw new HttpError(403, 'Choose an event listed by plan_trace_project');
+    const project = await getProject(this.env.DB, target.project);
+    if (project?.settings.worker !== target.worker)
+      throw new HttpError(409, 'Ensure the approved project first');
+    await recordAudit(this.env.DB, project.id, {
+      ...actor,
+      operation: 'capture_event',
+      detail: event,
+    });
+    const ts = Date.now();
+    const result = await ingestBatch(
+      {
+        project: project.id,
+        lib: 'mcp',
+        events: [{ id, event, ts, props: { traffic: 'verification' } }],
+      },
+      project,
+      { ip: '', userAgent: '', origin: null, country: '', city: '', region: '' },
+      this.env,
+      this.store,
+      ts,
+      { trusted: false, skipDestinations: true, base: this.baseUrl },
+    );
+    return { ...args, event, ...result };
+  }
+
+  async verifyEvents(input: unknown) {
+    const target = this.onboardingTarget(input);
+    const { project, stage } = target;
+    if (
+      !this.auditActor ||
+      (await getProject(this.env.DB, project))?.settings.worker !== target.worker
+    )
+      throw new HttpError(409, 'Ensure the approved project first');
+    await recordAudit(this.env.DB, project, {
+      ...this.auditActor,
+      operation: 'verify_events',
+      detail: stage,
+    });
+    const d = this.store.dialect;
+    const from = Date.now() - 3600000;
+    const names = target.events.map((name) => d.str(name)).join(',');
+    const rows = names
+      ? await this.store.query(`SELECT event, COUNT(DISTINCT id) AS n, MAX(ts_ms) AS last_seen FROM ${d.table('events')}
+WHERE project = ${d.str(project)} AND ts_ms >= ${d.num(from)} AND ts_ms <= ${d.num(Date.now())} AND event IN (${names}) GROUP BY event`)
+      : [];
+    const events = target.events.map((event) => {
+      const row = rows.find((r) => r.event === event);
+      return { event, count: row ? num(row.n) : 0, lastSeen: row ? num(row.last_seen) : null };
+    });
+    return { project, stage, from, events, received: events.some((e) => e.count > 0) };
+  }
+
+  async observeProject(input: unknown, action: 'ensure' | 'verify' | 'onboard' | 'plan') {
+    const policy = this.onboardingTarget(input);
+    const target = { ...destination(policy), endpoint: this.baseUrl + '/otlp/v1/traces' };
+    const actor = this.auditActor;
+    const write = action === 'ensure' || action === 'onboard';
+    if (!actor || (write && actor.scope !== 'admin' && actor.scope !== 'onboard'))
+      throw new HttpError(403, 'Observe onboarding authorization required');
+    await recordAudit(this.env.DB, target.project, {
+      ...actor,
+      operation: action + '_trace_project',
+      detail: JSON.stringify(target),
+    });
+    if (action === 'plan') {
+      const existing = await getProject(this.env.DB, target.project);
+      const projectState = !existing
+        ? 'absent'
+        : existing.settings.worker === target.worker
+          ? 'matched'
+          : 'conflict';
+      return {
+        ...target,
+        routes: policy.routes,
+        events: policy.events,
+        eventEndpoint: this.baseUrl + '/e',
+        projectState,
+        delivery: await traceDelivery(this.env, policy, false),
+      };
+    }
+    if (write) {
+      const created = await ensureTraceProject(this.env.DB, target.project, target.worker);
+      if (action === 'ensure') return { ...target, created };
+      const delivery = await traceDelivery(this.env, policy, true);
+      await recordAudit(this.env.DB, target.project, {
+        ...actor,
+        operation: 'trace_delivery',
+        detail: delivery,
+      });
+      return { ...target, created, delivery };
+    }
+    const metrics = await verifyReceipt(this.env, policy);
+    return { ...target, ...metrics, delivery: await traceDelivery(this.env, policy, false) };
   }
 
   async createProject(input: unknown) {

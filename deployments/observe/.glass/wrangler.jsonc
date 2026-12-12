@@ -14,6 +14,7 @@
     }
   ],
   "vars": {
+    "GLASS_OBSERVE_TARGETS": "[{\"project\":\"nathan-staging\",\"stage\":\"staging\",\"app\":\"nathan\",\"worker\":\"nathan-stg-auth\",\"variable\":\"NATHAN_DATAFLARE_SERVER_KEY\",\"events\":[\"onboarding_verified\"],\"routes\":[\"health\",\"admin-mcp\",\"studio\",\"sign-in\",\"auth\",\"other\"]}]",
     "GLASS_PUBLIC_URL": "https://observe.gmac.io",
     "GLASS_DASHBOARD_ANALYTICS_PROJECT": "dataflare",
     "GLASS_ACCESS_AUD": "29efb15247e0a2d4e5ffd47186980d5d81393865b75335d8440264aeb55dd65a",

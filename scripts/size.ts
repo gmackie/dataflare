@@ -47,8 +47,9 @@ const BUDGETS: Record<string, number> = {
   // Worker alerts with Alertmanager and PagerDuty delivery add about 6.4 KB.
   // The telemetry lake and log ingest brought main to 706.5 KB. Search, service
   // rollups and the embedded observability pages add about 4.2 KB.
+  // Scoped onboarding, Llavero receipts, event streams and the MCP App add about 7 KB.
   // Project-scoped dependency and event queries plus their dashboard views add 2.8 KB.
-  'packages/worker/dist/worker.js': 714,
+  'packages/worker/dist/worker.js': 722,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 

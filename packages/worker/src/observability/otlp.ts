@@ -26,11 +26,13 @@ import {
   type TraceSummary,
   traceExtent,
 } from '@dataflare/core/observability';
+import type { Target } from '@dataflare/core/observe';
 import { boundedJson, TELEMETRY_CAPS } from '@dataflare/core/telemetry';
 import type { D1Database, Env } from '../env.ts';
+import { HttpError } from '../http.ts';
 import { bucketOf, HISTOGRAM_COLUMNS } from '../stores/telemetry-d1.ts';
 import type { SpanRecord, TelemetryStore } from '../stores/types.ts';
-import { parseOtlp } from './otlp-parse.ts';
+import { type OtlpResource, parseOtlp } from './otlp-parse.ts';
 import { checkBatchSize, projectResolver, readOtlp, routeResources } from './otlp-request.ts';
 
 /** Spans, or log records, one request may carry. */
@@ -43,15 +45,42 @@ export interface OtlpIngest {
   stored: number;
 }
 
+/** Validate the whole batch before writing anything. Drop arbitrary attributes even in the lake. */
+function restrictTraces(resources: OtlpResource[], target: Target) {
+  const { project, routes } = target;
+  for (const resource of resources) {
+    if (resource.service !== project || (resource.project !== null && resource.project !== project))
+      throw new HttpError(403, 'Trace resource mismatch');
+    resource.attributes = { 'service.name': project };
+    for (const span of resource.spans) {
+      if (
+        !routes.some((route) => route === span.name) ||
+        span.kind !== 'server' ||
+        span.parentId ||
+        !span.httpStatus ||
+        span.httpStatus > 599
+      )
+        throw new HttpError(400, 'Expected a server request with a known route and HTTP status');
+      span.attributes = { 'http.response.status_code': span.httpStatus };
+      span.status = span.httpStatus >= 500 ? 'error' : 'unset';
+      span.events = [];
+      span.statusMessage = null;
+      span.extra = null;
+    }
+  }
+}
+
 /** Handle POST /otlp/v1/traces: store spans, count requests, report dropped spans. */
 export async function handleOtlpTraces(
   request: Request,
   env: Env,
   store: TelemetryStore,
+  target?: Target,
 ): Promise<OtlpIngest> {
   const resources = parseOtlp(await readOtlp(request));
   const total = resources.reduce((n, r) => n + r.spans.length, 0);
   checkBatchSize(total, MAX_PER_REQUEST, 'spans');
+  if (target) restrictTraces(resources, target);
   if (total === 0) return { accepted: 0, rejected: 0, stored: 0 };
   const records: SpanRecord[] = [];
   const rejected = routeResources(
@@ -101,17 +130,17 @@ export async function otlpEndpoints(
   from: number,
   to: number,
   name?: string,
-  byService = false,
+  { byService, service }: { byService?: boolean; service?: string } = {},
 ) {
   const sums = HISTOGRAM_COLUMNS.map((c) => `SUM(${c}) AS ${c}`).join(', ');
   const rows = (
     await db
       .prepare(
         `SELECT service, ${byService ? "'' AS name" : 'name'}, SUM(count) AS count, SUM(errors) AS errors, ${sums} FROM span_metrics
-         WHERE project = ? AND bucket >= ? AND bucket < ? ${name ? 'AND name = ?' : ''}
+         WHERE project = ? AND bucket >= ? AND bucket < ? ${name ? 'AND name = ?' : ''} ${service ? 'AND service = ?' : ''}
          GROUP BY service${byService ? '' : ', name'} ORDER BY count DESC ${byService ? '' : 'LIMIT 200'}`,
       )
-      .bind(project, bucketOf(from), to, ...(name ? [name] : []))
+      .bind(project, bucketOf(from), to, ...(name ? [name] : []), ...(service ? [service] : []))
       .all<MetricRow>()
   ).results;
   return rows.map(endpointFrom);
@@ -164,7 +193,7 @@ export async function appTelemetry(
   to: number,
 ): Promise<AppTelemetry | null> {
   const [services, endpoints, traces] = await Promise.all([
-    otlpEndpoints(db, project, from, to, undefined, true),
+    otlpEndpoints(db, project, from, to, undefined, { byService: true }),
     otlpEndpoints(db, project, from, to),
     otlpTraces(db, project, from, to),
   ]);
