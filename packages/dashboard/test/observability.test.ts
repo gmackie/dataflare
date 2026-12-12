@@ -51,7 +51,7 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
     reply = result;
     const r = currentRoute();
     const nodes =
-      r.page === 'services' ? servicesPage() : r.page === 'logs' ? logsPage(r) : tracesPage(r);
+      r.page === 'services' ? servicesPage(r) : r.page === 'logs' ? logsPage(r) : tracesPage(r);
     const output = new TestNode();
     for (const node of nodes) output.append(node as unknown as TestNode);
     await setImmediate();
@@ -75,6 +75,59 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
   assert.match(view.text, /shop.test/);
   assert.ok(view.links().includes('#/traces?project=shop&service=payments'));
   assert.ok(view.links().includes('#/traces/' + traceId + '?project=shop'));
+  const map = await show('services/map?project=shop&from=-1h', {
+    store: 'lake',
+    truncated: true,
+    edges: [
+      {
+        caller: 'pay',
+        callee: 'worker',
+        evidence: 'server',
+        calls: 2,
+        failed: 1,
+        meanMs: 1.345,
+        traceId,
+      },
+      { caller: 'pay', callee: null, evidence: 'unknown', calls: 1, failed: 0, meanMs: 2, traceId },
+    ],
+  });
+  assert.match(map.text, /Server span/);
+  assert.match(map.text, /Unknown/);
+  assert.ok(map.links().some((l) => l.includes(traceId)));
+  assert.match(
+    (await show('services/map?project=shop', { edges: [], store: 'd1' })).text,
+    /No client spans/,
+  );
+  const item = {
+    time: 1700000000000,
+    session: 's1',
+    traceId,
+    release: '1',
+    event: '$exception',
+    issue: 'i1',
+    replay: 'https://local.test/app#/replays/s1',
+  };
+  const links = await show('traces/events?project=shop&trace_id=' + traceId, {
+    events: [item],
+    summary: 'Linked.',
+    truncated: true,
+  });
+  assert.ok(links.links().includes('#/replays/s1'));
+  assert.ok(links.links().includes('#/errors/i1?project=shop'));
+  assert.ok(links.links().some((l) => l.includes('session_id=s1')));
+  assert.match(
+    (
+      await show('traces/events?project=shop&session_id=s1', {
+        events: [{ time: item.time, session: 's1', event: 'done' }],
+        summary: 'One.',
+      })
+    ).text,
+    /done/,
+  );
+  assert.match(
+    (await show('traces/events?project=shop&session_id=x', { events: [], summary: '' })).text,
+    /No matching events/,
+  );
   const traces = await show('traces?project=shop&status=error&offset=50', {
     range,
     kind: 'traces',

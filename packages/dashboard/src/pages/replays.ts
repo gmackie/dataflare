@@ -974,6 +974,17 @@ function detail(session: string, route: Route): Node[] {
           ),
           h('h1', {}, 'Session replay'),
           h(
+            'a',
+            {
+              href: href('traces/events', {
+                session_id: session,
+                from: String(s.startedAt - 60000),
+                to: String(s.endedAt + 60000),
+              }),
+            },
+            'Session activity',
+          ),
+          h(
             'p',
             { class: 'muted replay-meta' },
             h(

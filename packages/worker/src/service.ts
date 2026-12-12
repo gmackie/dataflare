@@ -15,6 +15,12 @@ import {
   normaliseCohort,
 } from '@dataflare/core/cohorts';
 import {
+  type Dependency,
+  dependencySql,
+  type EventLink,
+  eventLinksSql,
+} from '@dataflare/core/correlation';
+import {
   DASHBOARD_TEMPLATES,
   guessEvents,
   type TemplateTile,
@@ -628,6 +634,23 @@ function checkAttribute(spec: { attribute?: string; value?: string }) {
   if (spec.attribute) assertSafeKey(spec.attribute);
 }
 
+const correlationRange = {
+  project,
+  from: z.union([z.string(), z.number()]).optional().describe('Defaults to the past hour.'),
+  to: z.union([z.string(), z.number()]).optional(),
+};
+
+function correlationWindow(spec: { from?: string | number; to?: string | number }, days: number) {
+  const range = resolveRange(spec.from ?? '-1h', spec.to);
+  if (range.to - range.from > days * DAY_MS)
+    throw new HttpError(
+      400,
+      'Correlation window too wide',
+      `Choose a range no longer than ${days} day(s).`,
+    );
+  return range;
+}
+
 export const inputs = {
   overview: z.object({
     project,
@@ -669,6 +692,15 @@ export const inputs = {
       ),
     to: z.union([z.string(), z.number()]).optional().describe('Default now.'),
     service: z.string().min(1).max(100).optional(),
+  }),
+  serviceMap: z.object(correlationRange),
+  eventLinks: z.object({
+    ...correlationRange,
+    trace_id: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/i)
+      .optional(),
+    session_id: z.string().min(1).max(100).optional(),
   }),
   traces: z.object({
     project,
@@ -2435,6 +2467,83 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       lake: spans.kind === 'lake' ? spans : null,
       lakeRange: resolveRange(spec.from ?? `-${TRACE_SEARCH_DAYS}d`, spec.to),
     });
+  }
+
+  async serviceMap(input: unknown) {
+    const spec = inputs.serviceMap.parse(input);
+    const { project } = await this.context(spec.project);
+    const range = correlationWindow(spec, 1);
+    const store = this.telemetry.spans;
+    const sql = dependencySql(store.dialect, { project, ...range });
+    const rows = await store.query(sql);
+    const edges: Dependency[] = rows.slice(0, 100).map((r) => ({
+      caller: text(r.caller),
+      callee:
+        r.evidence === 'host' && !/^[a-zA-Z0-9.:-]{1,253}$/.test(text(r.callee))
+          ? null
+          : text(r.callee) || null,
+      evidence: text(r.evidence) as Dependency['evidence'],
+      calls: num(r.requests),
+      failed: num(r.failures),
+      meanMs: num(r.mean_ms),
+      traceId: text(r.example_trace),
+    }));
+    return {
+      project,
+      range: questionDates(range),
+      store: store.kind,
+      freshnessSeconds: store.freshnessSeconds,
+      edges,
+      truncated: rows.length > 100,
+      sql: [sql],
+      summary: `${edges.length} dependencies from stored client spans. Host and database hints do not prove a matching downstream service.`,
+    };
+  }
+
+  async eventLinks(input: unknown) {
+    const spec = inputs.eventLinks.parse(input);
+    if (Boolean(spec.trace_id) === Boolean(spec.session_id))
+      throw new HttpError(
+        400,
+        'Expected one correlation ID',
+        'Supply either trace_id or session_id.',
+      );
+    const { project } = await this.context(spec.project);
+    const range = correlationWindow(spec, 31);
+    const sql = eventLinksSql(this.store.dialect, {
+      ...spec,
+      project,
+      ...range,
+      trace_id: spec.trace_id?.toLowerCase(),
+    });
+    const rows = await this.store.query(sql);
+    const page = rows.slice(0, 100);
+    const starts = await this.replayStarts(
+      project,
+      page.map((r) => text(r.session_id)),
+    );
+    const events: EventLink[] = page.map((r) => {
+      const session = text(r.session_id),
+        time = num(r.ts_ms),
+        trace = text(r.trace_id);
+      return {
+        session,
+        time,
+        event: text(r.event),
+        traceId: /^[0-9a-f]{32}$/.test(trace) ? trace : null,
+        release: text(r.release_name) || null,
+        issue: text(r.issue_id) || null,
+        replay: this.replayAt(project, { session, ts: time }, starts.get(session)),
+      };
+    });
+    return {
+      project,
+      events,
+      range: questionDates(range),
+      truncated: rows.length > 100,
+      sql: [sql],
+      summary: `${events.length} linked events. Only explicitly recorded trace and session IDs are used.`,
+    };
   }
 
   /** Discover a trace by any matching span, then open it by ID. */

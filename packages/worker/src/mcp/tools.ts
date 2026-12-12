@@ -100,6 +100,24 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.observability(a),
   },
   {
+    name: 'service_map',
+    title: 'Service dependencies',
+    description:
+      'Top 100 caller to callee edges from stored OTLP client spans over at most one day. Includes evidence, failed calls, mean latency and an example trace ID.',
+    input: inputs.serviceMap,
+    scope: 'read',
+    run: (s, a) => s.serviceMap(a),
+  },
+  {
+    name: 'telemetry_events',
+    title: 'Linked product events',
+    description:
+      'Latest 100 events for either trace_id or session_id in one project, with release, issue and available replay links. Maximum 31 days.',
+    input: inputs.eventLinks,
+    scope: 'read',
+    run: (s, a) => s.eventLinks(a),
+  },
+  {
     name: 'search_traces',
     title: 'Find traces',
     description:
