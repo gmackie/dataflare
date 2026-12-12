@@ -14,6 +14,9 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: lake-maintain
   cancel-in-progress: false
@@ -28,7 +31,9 @@ jobs:
       matrix:
         deployment: [educateos-site, observe]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       # Node and uv from their own distribution points, not the GitHub API (DATFLR-10).
       - name: Toolchain
         run: bash scripts/ci-toolchain.sh
@@ -46,14 +51,18 @@ jobs:
 
   archive-observe-spans:
     runs-on: [forgegraph-ci, forgegraph-worker]
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Toolchain
         run: bash scripts/ci-toolchain.sh
-      - name: Archive and verify the previous settled UTC day
+      - name: Test immutable span archives and delayed writes
+        run: |
+          uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with boto3 \
+            python packages/cli/lake/test_archive_spans.py
+      - name: Verify the settled UTC day and reconcile late arrivals
         env:
           CF_API_TOKEN: ${{ secrets.LAKE_MAINTAIN_CLOUDFLARE_API_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.OBSERVE_ARCHIVE_ACCESS_KEY }}
@@ -67,16 +76,17 @@ jobs:
           : "${CF_API_TOKEN:?Missing Basin Catalog credential}"
           : "${AWS_ACCESS_KEY_ID:?Missing Observe archive access key}"
           : "${AWS_SECRET_ACCESS_KEY:?Missing Observe archive secret key}"
-          export CF_ACCOUNT_ID="$(node -p "require('./deployments/observe/.glass/config.json').accountId")"
-          export CF_LAKE_BUCKET="$(node -p "require('./deployments/observe/.glass/config.json').lake.bucket")"
-          now="$(date -u +%s)"
-          end="$(( (now / 86400 - 1) * 86400000 ))"
-          start="$(( end - 86400000 ))"
-          while [ "$start" -lt "$end" ]; do
-            next="$(( start + 3600000 ))"
+          CF_ACCOUNT_ID="$(node -p "require('./deployments/observe/.glass/config.json').accountId")"
+          CF_LAKE_BUCKET="$(node -p "require('./deployments/observe/.glass/config.json').lake.bucket")"
+          export CF_ACCOUNT_ID CF_LAKE_BUCKET
+          today="$(( $(date -u +%s) / 86400 ))"
+          # D-2 is the first settled day. Repeat before the proposed 30-day hot boundary.
+          # 2026-12-09 is the first full day in the archive.
+          for age in 2 7 28; do
+            start="$(( (today - age) * 86400000 ))"
+            if [ "$start" -lt 1796774400000 ]; then continue; fi
             uv run --no-project --python 3.13 --with 'pyiceberg[pyarrow]==0.12.0' --with boto3 \
-              python packages/cli/lake/archive_spans.py \
-              --start-ms "$start" --end-ms "$next" \
+              python packages/cli/lake/archive_spans.py --day \
+              --start-ms "$start" --end-ms "$(( start + 86400000 ))" \
               --bucket dataflare-observe-span-archive --endpoint "$ARCHIVE_ENDPOINT"
-            start="$next"
           done
