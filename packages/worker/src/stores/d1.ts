@@ -32,7 +32,7 @@ export class D1Store implements EventStore {
   }
 
   readonly userTables =
-    'events, identities, persons, cohorts, insights, flags, experiments, replays, event_definitions';
+    'events, identities, persons, cohorts, insights, flags, experiments, replays, event_definitions, spans, logs';
 
   userSql(sql: string): string {
     return sql;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { ObservabilityResult, TraceResult } from '@dataflare/core/observability';
+import type { TraceSearchResult } from '@dataflare/core/telemetry';
 import { runMaintenance } from '../src/cron.ts';
 import { clearCloudflareCache, healthFrom, spansFrom } from '../src/observability/cloudflare.ts';
 import { parseOtlp } from '../src/observability/otlp-parse.ts';
@@ -200,6 +201,88 @@ describe('worker observability', () => {
   let restore: (() => void) | undefined;
   afterEach(() => restore?.());
 
+  it('keeps service totals independent of the endpoint ranking limit', async () => {
+    const t = await setup();
+    const seed = t.db.sqlite.prepare(
+      'INSERT INTO span_metrics (project,service,name,bucket,count,errors,h1) VALUES (?,?,?,?,1,?,1)',
+    );
+    for (let i = 0; i < 205; i++)
+      seed.run('shop', 'api-go', 'action' + i, NOW - 1000, i === 204 ? 1 : 0);
+    const r = await t.json<ObservabilityResult>('GET', '/api/observability?project=shop');
+    assert.equal(r.requests, 205);
+    assert.equal(r.errors, 1);
+    assert.equal(r.app?.endpoints.length, 20);
+    assert.equal(r.app?.byService?.[0]?.requests, 205);
+  });
+
+  it('discovers traces by matching spans with stable ties, bounds and project isolation', async () => {
+    const t = await setup();
+    const ingest = await t.call('POST', '/otlp/v1/traces', {
+      headers: { 'Content-Type': 'application/json' },
+      body: otlpBody('shop', [
+        { trace: 1, span: 1, ms: 300, name: 'GET /Orders' },
+        { trace: 1, span: 2, parent: 1, ms: 220, error: true, name: 'Charge' },
+        { trace: 2, span: 3, ms: 20, name: 'Charge' },
+      ]),
+    });
+    assert.equal(ingest.status, 200);
+    const path = '/api/observability/traces?project=shop';
+    const search = (query: string) => t.json<TraceSearchResult>('GET', path + query);
+    const page = await search('&limit=1');
+    assert.equal(page.truncated, true);
+    assert.equal(page.traces[0]!.traceId, hex(2, 32));
+    const next = await search('&offset=1&limit=1');
+    assert.equal(next.truncated, false);
+    assert.deepEqual(next.traces, [
+      {
+        traceId: hex(1, 32),
+        matches: 2,
+        errors: 1,
+        example: 'Charge',
+        longestMs: 300,
+        start: NOW - 5000,
+      },
+    ]);
+    const filtered = await search(
+      '&service=api-go&endpoint=char&min_ms=200&status=error&attribute=http.route&value=%2Forders',
+    );
+    assert.equal(filtered.traces[0]!.matches, 1);
+    assert.equal(filtered.traces[0]!.longestMs, 220);
+    assert.deepEqual((await search('&endpoint=Orders&status=error')).traces, []);
+    assert.deepEqual((await search('&attribute=http.route&value=no')).traces, []);
+    assert.deepEqual((await search('&endpoint=%27')).traces, []);
+    assert.deepEqual(
+      (await t.json<TraceSearchResult>('GET', '/api/observability/traces?project=api')).traces,
+      [],
+    );
+    for (const q of [
+      '&from=-32d',
+      '&limit=201',
+      '&min_ms=-1',
+      '&status=broken',
+      '&offset=10001',
+      '&attribute=missing',
+      '&attribute=bad%22key&value=1',
+    ]) {
+      assert.equal((await t.call('GET', path + q)).status, 400, q);
+    }
+    assert.equal((await t.call('GET', path, { key: null })).status, 401);
+    const rpc = await t.json<{ result: { structuredContent: TraceSearchResult } }>('POST', '/mcp', {
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'search_traces', arguments: { project: 'shop', status: 'error' } },
+      },
+    });
+    assert.equal(rpc.result.structuredContent.traces[0]?.traceId, hex(1, 32));
+    const sql = await t.json<{ rows: { n: number }[]; tables: string }>('POST', '/api/sql', {
+      body: { project: 'shop', query: "SELECT COUNT(*) AS n FROM spans WHERE project='shop'" },
+    });
+    assert.equal(sql.rows[0]?.n, 3);
+    assert.match(sql.tables, /spans, logs/);
+  });
+
   it("reads the Cloudflare Worker serving the site's domain", async () => {
     const cf = cloudflare();
     restore = cf.restore;
@@ -297,6 +380,15 @@ describe('worker observability', () => {
     assert.deepEqual(await sent.json(), { partialSuccess: {} });
     const r = await t.json<ObservabilityResult>('GET', '/api/observability?project=shop');
     assert.equal(r.source, 'otlp');
+    assert.deepEqual(r.app?.byService, [
+      {
+        service: 'api-go',
+        requests: 2,
+        errors: 1,
+        errorRate: 0.5,
+        latency: { median: 250, p99: 990 },
+      },
+    ]);
     assert.equal(r.service, 'api-go');
     assert.equal(r.requests, 2);
     assert.equal(r.errors, 1);

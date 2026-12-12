@@ -101,14 +101,15 @@ export async function otlpEndpoints(
   from: number,
   to: number,
   name?: string,
+  byService = false,
 ) {
   const sums = HISTOGRAM_COLUMNS.map((c) => `SUM(${c}) AS ${c}`).join(', ');
   const rows = (
     await db
       .prepare(
-        `SELECT service, name, SUM(count) AS count, SUM(errors) AS errors, ${sums} FROM span_metrics
+        `SELECT service, ${byService ? "'' AS name" : 'name'}, SUM(count) AS count, SUM(errors) AS errors, ${sums} FROM span_metrics
          WHERE project = ? AND bucket >= ? AND bucket < ? ${name ? 'AND name = ?' : ''}
-         GROUP BY service, name ORDER BY count DESC LIMIT 200`,
+         GROUP BY service${byService ? '' : ', name'} ORDER BY count DESC ${byService ? '' : 'LIMIT 200'}`,
       )
       .bind(project, bucketOf(from), to, ...(name ? [name] : []))
       .all<MetricRow>()
@@ -162,17 +163,21 @@ export async function appTelemetry(
   from: number,
   to: number,
 ): Promise<AppTelemetry | null> {
-  const [endpoints, traces] = await Promise.all([
+  const [services, endpoints, traces] = await Promise.all([
+    otlpEndpoints(db, project, from, to, undefined, true),
     otlpEndpoints(db, project, from, to),
     otlpTraces(db, project, from, to),
   ]);
   if (endpoints.length === 0 && traces.length === 0) return null;
   const histogram = new Array<number>(HISTOGRAM_SIZE).fill(0);
-  for (const e of endpoints) e.histogram.forEach((n, i) => (histogram[i]! += n));
-  const requests = endpoints.reduce((n, e) => n + e.requests, 0);
-  const errors = endpoints.reduce((n, e) => n + e.errors, 0);
+  for (const e of services) e.histogram.forEach((n, i) => (histogram[i]! += n));
+  const requests = services.reduce((n, e) => n + e.requests, 0);
+  const errors = services.reduce((n, e) => n + e.errors, 0);
   return {
-    services: [...new Set(endpoints.map((e) => e.service))],
+    services: services.map((e) => e.service),
+    byService: services.map(({ histogram: _h, name: _name, ...metric }) => metric),
+    rollupFrom: from,
+    rollupTo: to,
     requests,
     errors,
     errorRate: requests ? errors / requests : 0,

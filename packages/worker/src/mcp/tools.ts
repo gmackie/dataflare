@@ -100,6 +100,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.observability(a),
   },
   {
+    name: 'search_traces',
+    title: 'Find traces',
+    description:
+      'Find stored OTLP traces by service, span name, status, duration or exact attribute. Filters must match the same span. Counts and longest duration cover matching spans only. Reuse the returned range with offset for more. Open a trace with get_trace.',
+    input: inputs.traces,
+    scope: 'read',
+    run: (s, a) => s.traces(a),
+  },
+  {
     name: 'get_trace',
     title: 'Get trace',
     description:
@@ -109,10 +118,20 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.trace(a),
   },
   {
+    name: 'tail_logs',
+    title: 'Recent logs',
+    description:
+      'Most recent five minutes of stored logs, newest first. Call again for a fresh snapshot. Results can overlap and lake writes can lag by two minutes. Use search_logs for earlier windows.',
+    input: inputs.logs.omit({ from: true, to: true, offset: true }),
+    scope: 'read',
+    run: (s, a) =>
+      s.logs({ ...inputs.logs.omit({ from: true, to: true, offset: true }).parse(a), from: '-5m' }),
+  },
+  {
     name: 'search_logs',
     title: 'Search logs',
     description:
-      'Log records a site\'s services sent over OTLP, newest first: time, severity, body, service, trace and span ids, attributes. Filter by service, minimum severity ("warn" returns warn, error and fatal), trace_id, and q (text in the body, any case). Default range: the last hour; at most 31 days and 200 records per call. store and freshness say where the records were read and what that store holds: the lake has every record about two minutes after it arrives; D1 has recent ones at or above a minimum severity. Open a record\'s trace with get_trace.',
+      'Log records a site\'s services sent over OTLP, newest first: time, severity, body, service, trace and span ids, attributes. Filter by service, minimum severity ("warn" returns warn, error and fatal), trace_id, q (text in the body, any case), or attribute and value. Page with offset and the returned range. For nearby logs, use from and to around the record timestamp. Default range: the last hour; at most 31 days and 200 records per call. store and freshness say where the records were read and what that store holds: the lake has every record about two minutes after it arrives; D1 has recent ones at or above a minimum severity. Open a record\'s trace with get_trace.',
     input: inputs.logs,
     scope: 'read',
     run: (s, a) => s.logs(a),
@@ -185,7 +204,7 @@ const ALL_TOOLS: ToolDefinition[] = [
     name: 'sql',
     title: 'SQL query',
     description:
-      'Run one read-only SELECT against the event store when no query tool fits. Columns: id, project, event, ts_ms (epoch ms), distinct_id, user_id, person_id, session_id, url, host, path, referrer_host, title, utm_*, country, region, city, device, browser, os, flags (JSON), props (JSON), person_props (JSON). Always filter on project and ts_ms.',
+      'Run one read-only SELECT against the event store when no query tool fits. Columns: id, project, event, ts_ms (epoch ms), distinct_id, user_id, person_id, session_id, url, host, path, referrer_host, title, utm_*, country, region, city, device, browser, os, flags (JSON), props (JSON), person_props (JSON). For telemetry use spans (start_ms) or logs (ts_ms) where available. Always filter by project and time.',
     input: sqlSpec,
     scope: 'read',
     run: (s, a) => s.sql(a),

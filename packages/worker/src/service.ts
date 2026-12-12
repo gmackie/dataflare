@@ -100,7 +100,13 @@ import { propertyText } from '@dataflare/core/sql/filters';
 import { assertReadOnlySql } from '@dataflare/core/sql/guard';
 import { type Aggregation, eventsCte, num, text } from '@dataflare/core/sql/source';
 import { isMinors, studentPolicySchema } from '@dataflare/core/student-policy';
-import { LOG_SEARCH_MAX_DAYS, SEVERITIES, TRACE_SEARCH_DAYS } from '@dataflare/core/telemetry';
+import {
+  LOG_SEARCH_MAX_DAYS,
+  SEVERITIES,
+  TRACE_SEARCH_DAYS,
+  type TraceSearchResult,
+  traceSearchSql,
+} from '@dataflare/core/telemetry';
 import { DAY_MS, iso, parseTime, resolveRange, type TimeRange } from '@dataflare/core/time';
 import { applyTransformations, transformationSchema } from '@dataflare/core/transformations';
 import { estimateUsage } from '@dataflare/core/usage';
@@ -595,6 +601,33 @@ function questionRange(spec: { from?: string | number; to?: string | number }) {
 
 const questionDates = (range: TimeRange) => ({ from: iso(range.from), to: iso(range.to) });
 
+const telemetryFilters = {
+  attribute: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('Exact OTLP attribute key, including dots. Supply value too.'),
+  value: z.string().max(500).optional().describe('Exact attribute value as text.'),
+  offset: z
+    .number()
+    .int()
+    .min(0)
+    .max(10000)
+    .optional()
+    .describe('Rows to skip. Reuse the previous result’s absolute from and to.'),
+};
+
+function checkAttribute(spec: { attribute?: string; value?: string }) {
+  if ((spec.attribute === undefined) !== (spec.value === undefined))
+    throw new HttpError(
+      400,
+      'Attribute filters need both attribute and value',
+      'Supply a key and its exact text value.',
+    );
+  if (spec.attribute) assertSafeKey(spec.attribute);
+}
+
 export const inputs = {
   overview: z.object({
     project,
@@ -637,8 +670,29 @@ export const inputs = {
     to: z.union([z.string(), z.number()]).optional().describe('Default now.'),
     service: z.string().min(1).max(100).optional(),
   }),
+  traces: z.object({
+    project,
+    ...telemetryFilters,
+    service: z.string().min(1).max(200).optional(),
+    endpoint: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe('Case-insensitive substring of the recorded span name.'),
+    status: z.enum(['ok', 'error', 'unset']).optional(),
+    min_ms: z
+      .number()
+      .nonnegative()
+      .optional()
+      .describe('Minimum duration of the matching span in milliseconds.'),
+    from: z.union([z.string(), z.number()]).optional().describe('Default -1h, maximum 31 days.'),
+    to: z.union([z.string(), z.number()]).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+  }),
   logs: z.object({
     project,
+    ...telemetryFilters,
     service: z.string().min(1).max(200).optional().describe('The service.name that logged.'),
     severity: z
       .enum(SEVERITIES)
@@ -2366,7 +2420,7 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
     const scope = await this.observabilityScope(inputs.observability.parse(input));
     return {
       ...(await siteObservability(scope)),
-      dashboard: this.link('reports', { project: scope.project }),
+      dashboard: this.link('services', { project: scope.project }),
     };
   }
 
@@ -2383,9 +2437,48 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
     });
   }
 
+  /** Discover a trace by any matching span, then open it by ID. */
+  async traces(input: unknown): Promise<TraceSearchResult> {
+    const spec = inputs.traces.parse(input);
+    checkAttribute(spec);
+    const { project } = await this.context(spec.project);
+    const range = resolveRange(spec.from ?? '-1h', spec.to);
+    if (range.to - range.from > LOG_SEARCH_MAX_DAYS * DAY_MS)
+      throw new HttpError(
+        400,
+        'A trace search covers at most 31 days',
+        'Narrow the time range and search again.',
+      );
+    const store = this.telemetry.spans;
+    const limit = spec.limit ?? 100;
+    const sql = traceSearchSql(store.dialect, { ...spec, project, ...range, limit: limit + 1 });
+    const rows = await store.query(sql);
+    const traces = rows.slice(0, limit).map((r) => ({
+      traceId: String(r.trace_id),
+      start: Number(r.first_ms),
+      longestMs: Number(r.longest_ms),
+      matches: Number(r.matches),
+      errors: Number(r.failures),
+      example: String(r.example_name),
+    }));
+    const truncated = rows.length > limit;
+    return {
+      kind: 'traces',
+      project,
+      range: questionDates(range),
+      store: store.kind,
+      freshnessSeconds: store.freshnessSeconds,
+      traces,
+      truncated,
+      sql: [sql],
+      summary: `${traces.length} traces with matching spans. ${store.kind === 'lake' ? 'Lake ingestion can lag by about two minutes.' : 'D1 includes only retained traces.'}${truncated ? ' More match. Narrow the filters or continue with offset.' : ''}`,
+    };
+  }
+
   /** Log records a site's services sent over OTLP, newest first. */
   async logs(input: unknown) {
     const spec = inputs.logs.parse(input);
+    checkAttribute(spec);
     const ctx = await this.context(spec.project);
     const range = resolveRange(spec.from ?? '-1h', spec.to);
     if (range.to - range.from > LOG_SEARCH_MAX_DAYS * DAY_MS)
@@ -2399,6 +2492,9 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       ...range,
       service: spec.service,
       minSeverity: spec.severity,
+      attribute: spec.attribute,
+      value: spec.value,
+      offset: spec.offset,
       traceId: spec.trace_id?.toLowerCase(),
       text: spec.q,
       limit: spec.limit ?? 100,
