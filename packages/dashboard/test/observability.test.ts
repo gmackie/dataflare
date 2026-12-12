@@ -37,6 +37,7 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
     document: { querySelector: () => null, createElement: element, createElementNS: element },
   });
   const { currentRoute } = await import('../src/state.ts');
+  const { signalAlertsPage } = await import('../src/pages/signal-alerts.ts');
   const { metricsPage } = await import('../src/pages/metrics.ts');
   const { logsPage, tracesPage, servicesPage } = await import('../src/pages/observability.ts');
   const range = { from: '2026-10-10T10:00:00.000Z', to: '2026-10-10T11:00:00.000Z' };
@@ -51,20 +52,72 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
     location.hash = '#/' + path;
     reply = result;
     const r = currentRoute();
-    const nodes =
-      r.page === 'metrics'
-        ? metricsPage(r)
-        : r.page === 'services'
-          ? servicesPage(r)
-          : r.page === 'logs'
-            ? logsPage(r)
-            : tracesPage(r);
+    const pages: Record<string, typeof metricsPage> = {
+      metrics: metricsPage,
+      services: servicesPage,
+      logs: logsPage,
+      'signal-alerts': signalAlertsPage,
+    };
+    const nodes = (pages[r.page] ?? tracesPage)(r);
     const output = new TestNode();
     for (const node of nodes) output.append(node as unknown as TestNode);
     await setImmediate();
     assert.equal(request.searchParams.get('project'), 'shop');
     return output;
   }
+  const alert = {
+    id: 'w1',
+    name: 'Checkout',
+    watches: 'availability',
+    spec: { metric: 'slo_burn', shadow: true },
+    state: 'firing',
+    enabled: false,
+    lastCheckedAt: 2000,
+    lastValue: 3,
+    error: 'Delivery failed',
+  };
+  assert.match((await show('signal-alerts?project=shop', { alerts: [] })).text, /No signal alerts/);
+  const index = await show('signal-alerts?project=shop', { alerts: [alert] });
+  assert.match(index.text, /firing .*Shadow .*Disabled/);
+  assert.ok(index.links().includes('#/signal-alerts/w1?project=shop'));
+  const burn = { from: 0, to: 300000, bad: 3, requests: 100, rate: 3 };
+  const old = {
+    at: 1000,
+    value: null,
+    requests: null,
+    error: 'No data',
+    fired: false,
+    context: null,
+    links: null,
+  };
+  const latest = {
+    ...old,
+    at: 2000,
+    fired: true,
+    value: 3,
+    requests: 100,
+    error: null,
+    context: {
+      spec: alert.spec,
+      from: 0,
+      to: 300000,
+      burn: { short: burn, long: { ...burn, rate: null } },
+    },
+    links: { logs: '#/logs?project=shop&from=0&to=300000' },
+  };
+  const history = await show('signal-alerts/w1?project=shop&offset=50', {
+    ...alert,
+    history: [old, latest],
+    hasMore: true,
+  });
+  assert.match(history.text, /Firing .*3× .*3 .*100 .*bad .*Insufficient traffic/s);
+  assert.match(history.text, /Errored .*No data .*Window unavailable/);
+  assert.ok(history.links().includes(latest.links.logs));
+  assert.ok(history.links().includes('#/signal-alerts/w1?project=shop&offset=100'));
+  assert.match(
+    (await show('signal-alerts/w1?project=shop', { ...alert, history: [] })).text,
+    /No checks/,
+  );
   const sample = { traceId, start: 1000, durationMs: 456, errors: 1, name: 'charge', spans: 1 };
   const health = { requests: 60, errors: 1, errorRate: 1 / 60, latency: { median: 10, p99: null } };
   const view = await show('services?project=shop', {

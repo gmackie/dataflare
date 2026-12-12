@@ -138,7 +138,17 @@ interface Rollup {
   last_value: number | null;
 }
 function unpack(r: Rollup) {
-  const series = JSON.parse(r.series);
+  const series = JSON.parse(r.series) as {
+    service: string;
+    unit: string;
+    kind: string;
+    temporality: string;
+    monotonic: boolean;
+    stream: string;
+    labels: Record<string, string>;
+    bounds: number[];
+    binned: boolean;
+  };
   const denominator = r.observations ?? r.samples;
   const mean =
     r.total === null || !denominator || series.kind === 'sum' ? null : r.total / denominator;
@@ -174,6 +184,15 @@ export async function queryMetrics(
       );
     return history(store, project, range, spec);
   }
+  return metricRollups(env, project, range, spec);
+}
+
+export async function metricRollups(
+  env: Env,
+  project: string,
+  range: Range,
+  spec: Omit<Filters, 'source'>,
+) {
   const from = bucketOf(range.from);
   const to = bucketOf(range.to - 1) + 300000;
   const conditions = ['project=?', 'bucket>=?', 'bucket<?'];

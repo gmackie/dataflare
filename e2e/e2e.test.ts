@@ -542,7 +542,7 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
     const resource = { attributes: [{ key: 'service.name', value: { stringValue: project } }] };
     const traceId = 'ab'.repeat(16),
       spanId = 'cd'.repeat(8);
-    const now = Date.now() - 10000;
+    const now = Date.now() - 360000;
     const nanos = (n: number) => String(BigInt(n) * 1000000n);
     await api('POST', '/otlp/v1/traces', {
       resourceSpans: [
@@ -626,6 +626,38 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
     try {
       await page.goto(`${server.glassUrl}/app#key=dev-admin-key`);
       await page.locator('.shell').waitFor();
+      await page.goto(`${server.glassUrl}/app#/services?project=${project}&from=-1h`);
+      const rule = await api<{ id: string }>('POST', '/api/worker-alerts', {
+        project,
+        name: 'Checkout retries',
+        metric: 'log_rate',
+        log: { minSeverity: 'error', contains: 'Retry checkout' },
+        service: project,
+        threshold: 0,
+        windowMinutes: 15,
+        enabled: false,
+        shadow: true,
+        channels: {},
+      });
+      const checked = await api<{ state: string; context: { from: number; to: number } }>(
+        'POST',
+        '/api/worker-alerts/' + rule.id + '/check',
+        { project },
+      );
+      assert.equal(checked.state, 'firing');
+      await page.getByRole('link', { name: 'Alerts', exact: true }).click();
+      await page.getByRole('link', { name: 'Checkout retries' }).click();
+      await page.getByRole('link', { name: 'View logs' }).click();
+      await page.getByText('Retry checkout', { exact: true }).waitFor();
+      const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+      assert.deepEqual(Object.fromEntries(params), {
+        project,
+        service: project,
+        from: String(checked.context.from),
+        to: String(checked.context.to),
+        severity: 'error',
+        q: 'Retry checkout',
+      });
       await page.goto(`${server.glassUrl}/app#/services?project=${project}&from=-1h`);
       await page.getByRole('link', { name: 'Metrics', exact: true }).click();
       await page.getByRole('link', { name: 'queue.depth' }).waitFor();
