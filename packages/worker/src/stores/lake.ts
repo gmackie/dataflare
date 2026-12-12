@@ -47,6 +47,7 @@ export class LakeStore implements EventStore {
       env.LAKE_NAMESPACE ?? 'glass',
       parseLakeVersions(env.LAKE_VERSIONS),
       changes,
+      env.LAKE_TELEMETRY_VERSIONS ? parseLakeVersions(env.LAKE_TELEMETRY_VERSIONS) : undefined,
     );
   }
 
@@ -72,7 +73,14 @@ export class LakeStore implements EventStore {
 
   get userTables(): string {
     const ns = this.env.LAKE_NAMESPACE ?? 'glass';
-    return `${ns}.events, ${ns}.identities`;
+    return [
+      'events',
+      'identities',
+      ...(this.env.SPANS_STREAM ? ['spans'] : []),
+      ...(this.env.LOGS_STREAM ? ['logs'] : []),
+    ]
+      .map((name) => `${ns}.${name}`)
+      .join(', ');
   }
 
   /**
@@ -82,8 +90,8 @@ export class LakeStore implements EventStore {
   userSql(sql: string): string {
     const ns = this.env.LAKE_NAMESPACE ?? 'glass';
     return sql.replace(
-      new RegExp(`\\b${ns}\\.(events|identities)\\b(?!_v\\d)`, 'g'),
-      (_m, table: 'events' | 'identities') => this.dialect.table(table),
+      new RegExp(`\\b${ns}\\.(events|identities|spans|logs)\\b(?!_v\\d)`, 'g'),
+      (_m, table: 'events' | 'identities' | 'spans' | 'logs') => this.dialect.table(table),
     );
   }
 

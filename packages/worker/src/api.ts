@@ -15,7 +15,7 @@ import { TOOLS } from './mcp/tools.ts';
 import type { GlassService } from './service.ts';
 import { type AuditActor, keyActor } from './student-mode.ts';
 
-const NUMERIC = new Set(['days', 'limit', 'offset']);
+const NUMERIC = new Set(['days', 'limit', 'offset', 'min_ms']);
 const BOOLEAN = new Set(['with_errors', 'compare', 'include_archived']);
 
 /** Query string → plain object, converting the few numeric/boolean parameters. */
@@ -161,9 +161,11 @@ export async function apiRouter(
           'Every project side by side: visitors, pageviews and trend vs the previous period',
         'GET /api/observability?project=&from=-24h':
           "The site's Worker: requests, failures, median/p99 latency and recent traces (Cloudflare Workers Observability, else OTLP spans)",
+        'GET /api/observability/traces?project=&service=&endpoint=&status=&min_ms=&attribute=&value=&from=&to=&limit=&offset=':
+          'Find OTLP traces by matching spans, newest first. Open one by trace ID.',
         'GET /api/observability/traces/:id?project=&from=&to=':
           'Every span of one trace, parents before children. With the telemetry lake any trace can be opened: pass from and to around when it ran (default: the last 3 days)',
-        'GET /api/logs?project=&service=&severity=&trace_id=&q=&from=-1h&to=&limit=':
+        'GET /api/logs?project=&service=&severity=&trace_id=&q=&attribute=&value=&from=-1h&to=&limit=&offset=':
           'Log records sent over OTLP, newest first. severity is the least severe level returned; q is text in the body',
         'POST /otlp/v1/traces':
           'OTLP/HTTP JSON trace export (server key; X-Dataflare-Project header picks the project)',
@@ -592,6 +594,7 @@ export async function apiRouter(
   );
   r.get('/api/sites', async ({ url }) => json(await service.sites(params(url))));
   r.get('/api/observability', async ({ url }) => json(await service.observability(params(url))));
+  r.get('/api/observability/traces', async ({ url }) => json(await service.traces(params(url))));
   r.get('/api/observability/traces/:id', async ({ url, params: p }) =>
     json(await service.trace({ ...params(url), trace_id: p.id })),
   );

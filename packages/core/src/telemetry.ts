@@ -255,7 +255,71 @@ export function spansFromRows(rows: readonly Row[]): Span[] {
   return [...spans.values()];
 }
 
-export interface LogQuery {
+export interface TelemetryFilter {
+  /** A literal OTLP key (dots included) and its text value. */
+  attribute?: string;
+  value?: string;
+  offset?: number;
+}
+
+function matchAttribute(d: Dialect, q: TelemetryFilter, where: string[]) {
+  if (q.attribute && q.value !== undefined)
+    where.push(`${d.jsonText('attributes', [q.attribute])} = ${d.str(q.value)}`);
+}
+
+export interface TraceQuery extends TelemetryFilter {
+  project: string;
+  from: number;
+  to: number;
+  service?: string;
+  endpoint?: string;
+  status?: SpanStatus;
+  min_ms?: number;
+  limit: number;
+}
+
+/** All predicates apply to the same span. Count matching spans once even on lake retries. */
+export function traceSearchSql(d: Dialect, q: TraceQuery): string {
+  const where = [
+    `project = ${d.str(q.project)}`,
+    `start_ms >= ${d.num(q.from)}`,
+    `start_ms < ${d.num(q.to)}`,
+  ];
+  if (q.service) where.push(`service = ${d.str(q.service)}`);
+  if (q.endpoint) where.push(d.containsIgnoreCase('name', q.endpoint));
+  if (q.status) where.push(`status = ${d.str(q.status)}`);
+  if (q.min_ms !== undefined) where.push(`duration_ms >= ${d.num(q.min_ms)}`);
+  matchAttribute(d, q, where);
+  return `SELECT trace_id, MIN(start_ms) AS first_ms, MAX(duration_ms) AS longest_ms,
+  COUNT(DISTINCT span_id) AS matches, COUNT(DISTINCT CASE WHEN status = 'error' THEN span_id END) AS failures,
+  MIN(name) AS example_name
+FROM ${d.table('spans')}
+WHERE ${where.join(' AND ')}
+GROUP BY trace_id
+ORDER BY first_ms DESC, trace_id DESC
+LIMIT ${d.num(q.limit)}${q.offset ? ` OFFSET ${d.num(q.offset)}` : ''}`;
+}
+
+export interface TraceSearchResult {
+  kind: 'traces';
+  project: string;
+  range: { from: string; to: string };
+  store: 'd1' | 'lake';
+  freshnessSeconds: number;
+  traces: {
+    traceId: string;
+    start: number;
+    longestMs: number;
+    matches: number;
+    errors: number;
+    example: string;
+  }[];
+  truncated: boolean;
+  summary: string;
+  sql: string[];
+}
+
+export interface LogQuery extends TelemetryFilter {
   project: string;
   /** Inclusive start and exclusive end, epoch milliseconds. */
   from: number;
@@ -280,11 +344,12 @@ export function logSearchSql(d: Dialect, q: LogQuery): string {
   if (q.minSeverity) where.push(`severity_number >= ${d.num(severityFloor(q.minSeverity))}`);
   if (q.traceId) where.push(`trace_id = ${d.str(q.traceId)}`);
   if (q.text) where.push(d.containsIgnoreCase('body', q.text));
+  matchAttribute(d, q, where);
   return `SELECT ts_ms, observed_ms, severity_number, severity, body, service, trace_id, span_id, attributes, resource
 FROM ${d.table('logs')}
 WHERE ${where.join(' AND ')}
-ORDER BY ts_ms DESC, observed_ms DESC
-LIMIT ${d.num(q.limit)}`;
+ORDER BY ts_ms DESC, observed_ms DESC, service, severity_number, trace_id, span_id, body, attributes, resource
+LIMIT ${d.num(q.limit)}${q.offset ? ` OFFSET ${d.num(q.offset)}` : ''}`;
 }
 
 /** One log record, as the API returns it. */

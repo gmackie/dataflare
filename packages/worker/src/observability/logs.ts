@@ -10,6 +10,7 @@
 import type { LogTotals } from '@dataflare/core/observability';
 import {
   boundedJson,
+  type LogQuery,
   type LogRow,
   type LogsResult,
   logFromRow,
@@ -85,17 +86,6 @@ export async function logTotals(
   return { total: Object.values(bySeverity).reduce((n, c) => n + c, 0), bySeverity };
 }
 
-export interface LogSearch {
-  project: string;
-  from: number;
-  to: number;
-  service?: string;
-  minSeverity?: Severity;
-  traceId?: string;
-  text?: string;
-  limit: number;
-}
-
 /** What a store holds, for a reader deciding whether a missing record should be there. */
 function freshness(store: TelemetryStore, env: Env): string {
   if (store.kind === 'lake')
@@ -108,7 +98,7 @@ function freshness(store: TelemetryStore, env: Env): string {
 export async function searchLogs(
   store: TelemetryStore,
   env: Env,
-  search: LogSearch,
+  search: LogQuery,
 ): Promise<LogsResult & { sql: string[] }> {
   // One more than asked for, to know whether there are more.
   const sql = logSearchSql(store.dialect, { ...search, limit: search.limit + 1 });

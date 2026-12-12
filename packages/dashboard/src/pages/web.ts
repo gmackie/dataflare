@@ -752,6 +752,11 @@ export function webPage(route: Route): Node[] {
     pageHeader('Reports', TAB_COPY[tab], [
       h(
         'a',
+        { class: 'button small', href: href('services', { project: sc.project }) },
+        'Service health',
+      ),
+      h(
+        'a',
         { class: 'button small', href: href('sites', { project: sc.project }) },
         'Traffic overview',
       ),

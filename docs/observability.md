@@ -185,3 +185,51 @@ Parquet on `trace_id`.
 Enable automated expiration and shorten Iceberg span retention only after
 the archive has verified coverage, including late arrivals, and the
 production restore has been exercised.
+
+## Investigating a failure
+
+Open **Reports → Service health** for a project. Services shows the Worker
+source separately from OTLP services and the 20 busiest endpoints. Service
+totals include requests outside that list. Rates are averages over the
+displayed period, with five-minute OTLP rollups limited to retained history.
+Use **Find failed spans** to search the configured span store. Cloudflare
+traces without an OTLP copy are available through the recent Worker list.
+
+With a read key, search for a trace without knowing its ID first.
+
+```sh
+curl -fsSG "$DATAFLARE_HOST/api/observability/traces" \
+  -H "Authorization: Bearer $DATAFLARE_READ_KEY" \
+  --data-urlencode project=shop --data-urlencode service=checkout \
+  --data-urlencode status=error --data-urlencode min_ms=200 \
+  --data-urlencode from=-1h --data-urlencode limit=50
+```
+
+The MCP tool is `search_traces`. A trace qualifies if one span matches all
+filters. `endpoint` matches part of a recorded span name, ignoring case.
+`status` accepts `ok`, `error` or `unset`. `attribute` and `value` compare
+a literal key (including dots) to its text value. The example name, counts,
+earliest start and longest duration describe matching spans only. Open the
+waterfall with `get_trace` or `GET /api/observability/traces/<id>`.
+A retained D1 copy can be incomplete. Inspect storage and freshness before
+concluding a span is missing.
+
+Use **Trace logs** or pass the 32-character `trace_id` to `search_logs`
+or `GET /api/logs`. Filter by service, minimum severity, message text
+(`q`) or the same attribute pair. Select **±1 min** to remove the trace
+and message filters and see the surrounding service logs. `tail_logs`
+returns a five-minute snapshot per MCP call. Repeated snapshots overlap.
+Lake writes can take about two minutes to appear.
+
+Both search endpoints default to one hour and accept up to 31 days, with
+100 results by default and 200 at most. If `truncated` is true, reuse the
+returned absolute `range.from` and `range.to` and increase `offset` by
+the page size. Results can shift as late data arrives. Narrow the time
+window before going beyond offset 10,000.
+
+For read-only SQL, use the table names returned in `tables`. D1 exposes
+`spans` and `logs`. In a lake event store, use the configured namespace
+(e.g. `glass.spans`, `glass.logs`) for each enabled telemetry stream.
+Filter by project and time (`start_ms` for spans, `ts_ms` for logs).
+Deployment read keys can access multiple projects. Only share them with
+operators trusted for the whole deployment.

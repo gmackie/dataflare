@@ -7239,3 +7239,34 @@ input.tiny {
 .schedule-editor {
   flex-wrap: wrap;
 }
+
+.signal-filters {
+  align-items: end;
+}
+.signal-filters input {
+  width: 15ch;
+}
+.signal-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 20ch;
+  max-width: 65ch;
+}
+.signal-links {
+  display: flex;
+  gap: 12px;
+}
+.signal-track {
+  min-width: 175px;
+  background: var(--accent-soft);
+  border-radius: 4px;
+}
+.signal-track > div {
+  min-width: 2px;
+  height: 9px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.signal-track > .failed {
+  background: var(--danger, #c54436);
+}
