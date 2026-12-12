@@ -214,6 +214,12 @@ import { fetchLatestVersion } from './latest.ts';
 import { traceDelivery } from './observability/delivery.ts';
 import { siteHealth, siteObservability, siteTrace } from './observability/index.ts';
 import { searchLogs } from './observability/logs.ts';
+import {
+  ingestMetrics,
+  metricFilters,
+  queryMetrics,
+  workerMetrics,
+} from './observability/metrics.ts';
 import { approved, approvedTargets, verifyReceipt } from './observability/onboarding.ts';
 import {
   createProject,
@@ -697,6 +703,7 @@ export const inputs = {
     to: z.union([z.string(), z.number()]).optional().describe('Default now.'),
     service: z.string().min(1).max(100).optional(),
   }),
+  metrics: z.object({ ...correlationRange, ...metricFilters }),
   serviceMap: z.object(correlationRange),
   eventLinks: z.object({
     ...correlationRange,
@@ -2474,6 +2481,28 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       lake: spans.kind === 'lake' ? spans : null,
       lakeRange: resolveRange(spec.from ?? `-${TRACE_SEARCH_DAYS}d`, spec.to),
     });
+  }
+
+  async ingestMetrics(request: Request, now: number) {
+    return ingestMetrics(request, this.env, now);
+  }
+
+  async metrics(input: unknown) {
+    const spec = inputs.metrics.parse(input);
+    const ctx = await this.context(spec.project);
+    const range = correlationWindow(spec, spec.source === 'lake' ? 7 : 1);
+    if (spec.source === 'workers') {
+      // Browser-supplied hosts are untrusted. Use the project's configured routing only.
+      const config = await getProject(this.env.DB, ctx.project);
+      return workerMetrics(
+        this.env,
+        ctx.project,
+        originHosts(config?.allowedOrigins ?? []),
+        range,
+        ctx.settings.worker,
+      );
+    }
+    return queryMetrics(this.env, this.store, ctx.project, range, spec);
   }
 
   async serviceMap(input: unknown) {

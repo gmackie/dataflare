@@ -161,6 +161,8 @@ export async function apiRouter(
           'Every project side by side: visitors, pageviews and trend vs the previous period',
         'GET /api/observability?project=&from=-24h':
           "The site's Worker: requests, failures, median/p99 latency and recent traces (Cloudflare Workers Observability, else OTLP spans)",
+        'GET /api/observability/metrics?project=&name=&service=&label=&value=&source=rollups&from=-1h':
+          'Read recent five-minute series, individual lake points or Cloudflare Workers measurements.',
         'GET /api/observability/dependencies?project=&from=-1h&to=':
           'Service dependencies from stored client spans, up to one day.',
         'GET /api/observability/events?project=&trace_id=&session_id=&from=&to=':
@@ -173,6 +175,8 @@ export async function apiRouter(
           'Log records sent over OTLP, newest first. severity is the least severe level returned; q is text in the body',
         'POST /otlp/v1/traces':
           'OTLP/HTTP JSON trace export (server key; X-Dataflare-Project header picks the project)',
+        'POST /otlp/v1/metrics':
+          'OTLP/HTTP JSON gauge, sum and histogram points. Requires the server key.',
         'POST /otlp/v1/logs':
           'OTLP/HTTP JSON log export (server key; X-Dataflare-Project header picks the project)',
         'GET /api/traffic?from=-30d':
@@ -598,6 +602,7 @@ export async function apiRouter(
   );
   r.get('/api/sites', async ({ url }) => json(await service.sites(params(url))));
   r.get('/api/observability', async ({ url }) => json(await service.observability(params(url))));
+  r.get('/api/observability/metrics', async ({ url }) => json(await service.metrics(params(url))));
   r.get('/api/observability/dependencies', async ({ url }) =>
     json(await service.serviceMap(params(url))),
   );

@@ -112,9 +112,9 @@ Both are kept for 14 days (`GLASS_SPAN_RETENTION_DAYS`). The response's `app` ho
 OTLP numbers are the site's numbers. Requests carry at most 5,000 spans, plain or gzipped. Protobuf isn't
 supported: the endpoint answers 415.
 
-A lake deployment can opt in to Iceberg storage for OTLP spans and logs with
+A lake deployment can opt in to Iceberg storage for OTLP spans, logs and metric points with
 `dataflare init --lake --telemetry-lake`. This provisions separate streams for
-both signals and preserves the bindings on later runs. The daily lake
+each signal and preserves the bindings on later runs. The daily lake
 maintenance job applies the configured lake retention to these tables.
 
 `GLASS_SPAN_KEEP_PER_ENDPOINT` caps the additional D1 traces kept for each
@@ -149,6 +149,51 @@ event time to look up the span via
 The app's OpenTelemetry instrumentation controls span export and propagation
 to the app's own backend. Dataflare's browser capture does not send OTLP or
 attach a server credential.
+
+## Metrics
+
+Send OTLP/HTTP JSON to `POST /otlp/v1/metrics` with the server key. Use the
+same project routing as traces. A collector can add `metrics_endpoint` to the
+exporter above and use that exporter in its metrics pipeline. Start with a
+small set of instruments. Avoid personal data or unbounded IDs in attributes
+and exemplars. Keep existing exporters active during the pilot.
+
+In **Observability → Metrics**, filter by metric name, service or one exact
+label pair. The read API and the `query_metrics` MCP tool take the same inputs.
+
+```sh
+curl -G "$DATAFLARE_URL/api/observability/metrics" \
+  -H "Authorization: Bearer $DATAFLARE_READ_KEY" \
+  --data-urlencode project=shop --data-urlencode from=-1h \
+  --data-urlencode name=queue.depth --data-urlencode label=region \
+  --data-urlencode value=east
+```
+
+| Source              | Resolution and limits                                                                                                                                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rollups` (default) | Five-minute UTC buckets overlapping the requested range. D1 retains 48 hours. Read at most 24 hours and 500 rows per query. Check `truncated` and narrow the filters if needed.                                                                                       |
+| `lake`              | Latest 100 matching points from `glass.metric_points` over up to seven days. Allow about two minutes for ingestion. Requires `METRIC_POINTS_STREAM`.                                                                                                                  |
+| `workers`           | Minute-level request and subrequest counts and median CPU and wall time in microseconds for up to 24 hours. Uses Cloudflare Analytics and requires Account Analytics Read. Set the project’s Worker script or configure its allowed origins and Workers Scripts Read. |
+
+**Rollup semantics.** Each series includes project, service, instrument,
+unit, kind, temporality, monotonicity, labels, histogram bounds and a resource
+and instrumentation scope fingerprint. Gauges report the latest value and
+arithmetic mean. Delta sums add. Delta histograms combine counts by explicit
+bucket and compute the mean from total sum and count when available.
+Cumulative sums and histograms keep the latest snapshot in each bucket,
+including the start timestamp. A restart replaces the previous value.
+Do not add cumulative buckets or calculate a rate across a reset.
+
+**Limits and retries.** Send up to 500 points per request with scalar
+attributes. Use at most 16 point labels, 1,024 characters of labels and 64
+explicit bounds. Unsupported summaries, exponential histograms and invalid
+points count toward OTLP partial rejection. Check `partialSuccess` for
+rejected points and skipped D1 updates. D1 accepts 100 series per project per
+five-minute bucket and up to 300 unique gauge or delta timestamps per series
+per bucket. Repeated series timestamps do not increase the D1 total. The lake
+receives accepted points first, including points outside D1 limits. Delivery
+is at least once, so deduplicate exact retries in raw exports. Without the
+stream only recent rollups are retained.
 
 ## Observe span archive
 

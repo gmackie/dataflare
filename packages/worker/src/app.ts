@@ -211,6 +211,10 @@ const ROUTES: Record<string, Route> = {
       }),
     );
   }),
+  '/otlp/v1/metrics': post(async (c) => {
+    await requireScope(c.request, c.env, 'server');
+    return withCors(json(await c.service.ingestMetrics(c.request, c.now)));
+  }),
   '/otlp/v1/logs': post(async (c) => {
     await requireScope(c.request, c.env, 'server');
     return withCors(

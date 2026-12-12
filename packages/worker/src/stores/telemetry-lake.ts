@@ -73,7 +73,7 @@ const rowChars = (row: object) =>
   Object.values(row).reduce<number>((n, v) => n + (typeof v === 'string' ? v.length : 8) + 24, 2);
 
 /** Send rows in batches Pipelines accepts. A failed send rejects, and the rest is not sent. */
-async function sendAll(stream: PipelineStream | undefined, binding: string, rows: object[]) {
+export async function sendAll(stream: PipelineStream | undefined, binding: string, rows: object[]) {
   // Pipelines rejects an empty array (CF_PIPELINE_INVALID_DATA).
   if (rows.length === 0) return;
   if (!stream)

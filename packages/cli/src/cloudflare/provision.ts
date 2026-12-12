@@ -8,6 +8,7 @@ import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import {
   EVENT_TABLES,
+  isTelemetryTable,
   LAKE_SCHEMA_CHANGES,
   LAKE_VERSION,
   type LakeSchemaChange,
@@ -258,7 +259,7 @@ export async function ensureLake(
   const streams = {} as NonNullable<GlassConfig['lake']>['streams'];
   const tables = options.telemetry ? [...EVENT_TABLES, ...TELEMETRY_TABLES] : EVENT_TABLES;
   for (const table of tables) {
-    const tableVersion = table === 'spans' || table === 'logs' ? 1 : version;
+    const tableVersion = isTelemetryTable(table) ? 1 : version;
     const {
       stream: streamName,
       sink: sinkName,

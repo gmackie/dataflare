@@ -27,7 +27,7 @@ import {
 export type DialectName = 'sqlite' | 'basin';
 
 /** Tables the compilers read. `spans` and `logs` are the telemetry tables (see core/telemetry.ts). */
-export type TableName = 'events' | 'identities' | 'spans' | 'logs';
+export type TableName = 'events' | 'identities' | 'spans' | 'logs' | 'metric_points';
 
 export interface Dialect {
   readonly name: DialectName;

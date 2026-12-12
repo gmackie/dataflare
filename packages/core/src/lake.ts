@@ -95,6 +95,30 @@ export const LAKE_TABLES = {
       { name: 'ts', type: 'timestamp', required: true },
     ] satisfies StreamField[],
   },
+  /** OTLP metric points. Preserve the original point alongside searchable scalar columns. */
+  metric_points: {
+    fields: [
+      { name: 'project', type: 'string', required: true },
+      { name: 'service', type: 'string', required: true },
+      { name: 'name', type: 'string', required: true },
+      { name: 'unit', type: 'string', required: true },
+      { name: 'kind', type: 'string', required: true },
+      { name: 'temporality', type: 'string', required: true },
+      { name: 'monotonic', type: 'bool', required: true },
+      { name: 'labels', type: 'string', required: true },
+      { name: 'resource', type: 'string', required: true },
+      { name: 'scope', type: 'string', required: true },
+      { name: 'ts_ms', type: 'int64', required: true },
+      { name: 'time_ns', type: 'string', required: true },
+      { name: 'start_ns', type: 'string', required: true },
+      { name: 'value', type: 'float64', required: false },
+      { name: 'sample_count', type: 'int64', required: false },
+      { name: 'bounds', type: 'string', required: true },
+      { name: 'counts', type: 'string', required: true },
+      { name: 'point', type: 'string', required: true },
+      { name: 'ts', type: 'timestamp', required: true },
+    ] satisfies StreamField[],
+  },
 } as const;
 
 export type LakeTable = keyof typeof LAKE_TABLES;
@@ -102,7 +126,11 @@ export type LakeTable = keyof typeof LAKE_TABLES;
 /** The tables every lake deployment has. */
 export const EVENT_TABLES = ['events', 'identities'] as const satisfies readonly LakeTable[];
 /** The tables a lake deployment has once it opts in to telemetry. */
-export const TELEMETRY_TABLES = ['spans', 'logs'] as const satisfies readonly LakeTable[];
+export const TELEMETRY_TABLES = [
+  'spans',
+  'logs',
+  'metric_points',
+] as const satisfies readonly LakeTable[];
 export type TelemetryTable = (typeof TELEMETRY_TABLES)[number];
 
 export const isTelemetryTable = (table: string): table is TelemetryTable =>
