@@ -3,14 +3,14 @@
   "coverage": {
     "tolerance": 0.1,
     "lines": {
-      "total": 62.92,
+      "total": 63.06,
       "cli": 83.6,
       "core": 98.23,
       "dashboard": 4.53,
       "native": 99.14,
       "node": 95.85,
       "web": 35.6,
-      "worker": 96.94
+      "worker": 96.96
     }
   },
   "complexity": {
