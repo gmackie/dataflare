@@ -376,12 +376,16 @@ describe('dataflare init', () => {
     const enabled = streams();
     assert.ok(enabled.spans);
     assert.ok(enabled.logs);
+    assert.ok(enabled.metric_points);
     const config = JSON.parse(
       readFileSync(join(root, '.glass', 'wrangler.jsonc'), 'utf8').replace(/^\/\/[^\n]*\n/, ''),
     );
     assert.equal(config.vars.LAKE_TELEMETRY_VERSIONS, '1');
     assert.ok(config.pipelines.some((p: { binding: string }) => p.binding === 'SPANS_STREAM'));
     assert.ok(config.pipelines.some((p: { binding: string }) => p.binding === 'LOGS_STREAM'));
+    assert.ok(
+      config.pipelines.some((p: { binding: string }) => p.binding === 'METRIC_POINTS_STREAM'),
+    );
     await init(options, deps);
     assert.deepEqual(streams(), enabled);
   });

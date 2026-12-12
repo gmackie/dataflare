@@ -46,7 +46,13 @@ export interface GlassConfig {
   lake: {
     bucket: string;
     namespace: string;
-    streams: { events: string; identities: string; spans?: string; logs?: string };
+    streams: {
+      events: string;
+      identities: string;
+      spans?: string;
+      logs?: string;
+      metric_points?: string;
+    };
     /** Schema version the Worker writes (absent: 1). The streams above are this version's. */
     version?: number;
     /** Table versions that hold data, which queries read together (absent: [1]). */

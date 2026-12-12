@@ -29,7 +29,8 @@ const BUDGETS: Record<string, number> = {
   // The fleet shortcut and empty-report guidance add about 0.5 KB.
   // Services, trace waterfalls and log exploration add 2.3 KB to the admin dashboard.
   // Service map and session links add 0.8 KB.
-  'packages/dashboard/dist/app.js': 230,
+  // Metric series, histogram details and Workers performance add about 0.9 KB.
+  'packages/dashboard/dist/app.js': 231,
   // 19: the code field, fold and chip styles shared by the new editors.
   // The weekday and hour heatmap adds its scroll and count styles.
   'packages/dashboard/dist/app.css': 19.25,
@@ -49,7 +50,8 @@ const BUDGETS: Record<string, number> = {
   // rollups and the embedded observability pages add about 4.2 KB.
   // Scoped onboarding, Llavero receipts, event streams and the MCP App add about 7 KB.
   // Project-scoped dependency and event queries plus their dashboard views add 2.8 KB.
-  'packages/worker/dist/worker.js': 722,
+  // OTLP metric validation, queries, downsampling and the embedded dashboard add about 6 KB.
+  'packages/worker/dist/worker.js': 728,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 

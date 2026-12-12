@@ -861,6 +861,7 @@ function conformance(name: string, split: boolean) {
           IDENTITIES_STREAM: stream('identities'),
           SPANS_STREAM: telemetryStream('spans'),
           LOGS_STREAM: telemetryStream('logs'),
+          METRIC_POINTS_STREAM: telemetryStream('metric_points'),
           // No sample: D1 keeps none of these traces, so they are read from the lake.
           GLASS_SPAN_SAMPLE_RATE: '0',
           CF_ACCOUNT_ID: 'acct',
@@ -1003,6 +1004,29 @@ function conformance(name: string, split: boolean) {
         assert.deepEqual(normalise(b), normalise(a));
       });
     }
+
+    it('queries label-filtered metric points on real DataFusion', async () => {
+      const point = {
+        timeUnixNano: String(BigInt(Date.now() - 5000) * 1000000n),
+        asDouble: 3.5,
+        attributes: [{ key: 'http.route', value: { stringValue: '/buy' } }],
+      };
+      const body = {
+        resourceMetrics: [
+          { scopeMetrics: [{ metrics: [{ name: 'requests', gauge: { dataPoints: [point] } }] }] },
+        ],
+      };
+      const res = await lake.call('POST', '/otlp/v1/metrics', {
+        headers: { 'X-Dataflare-Project': 'acme', 'Content-Type': 'application/json' },
+        body,
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      const data = await lake.json<{ points: { value: number }[] }>(
+        'GET',
+        '/api/observability/metrics?project=acme&source=lake&name=requests&label=http.route&value=%2Fbuy',
+      );
+      assert.equal(data.points[0]!.value, 3.5);
+    });
 
     it('compares telemetry that is really there, read from each store', async () => {
       for (const app of [d1, lake]) {

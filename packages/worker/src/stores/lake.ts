@@ -78,6 +78,7 @@ export class LakeStore implements EventStore {
       'identities',
       ...(this.env.SPANS_STREAM ? ['spans'] : []),
       ...(this.env.LOGS_STREAM ? ['logs'] : []),
+      ...(this.env.METRIC_POINTS_STREAM ? ['metric_points'] : []),
     ]
       .map((name) => `${ns}.${name}`)
       .join(', ');
@@ -90,8 +91,9 @@ export class LakeStore implements EventStore {
   userSql(sql: string): string {
     const ns = this.env.LAKE_NAMESPACE ?? 'glass';
     return sql.replace(
-      new RegExp(`\\b${ns}\\.(events|identities|spans|logs)\\b(?!_v\\d)`, 'g'),
-      (_m, table: 'events' | 'identities' | 'spans' | 'logs') => this.dialect.table(table),
+      new RegExp(`\\b${ns}\\.(events|identities|spans|logs|metric_points)\\b(?!_v\\d)`, 'g'),
+      (_m, table: 'events' | 'identities' | 'spans' | 'logs' | 'metric_points') =>
+        this.dialect.table(table),
     );
   }
 

@@ -100,6 +100,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.observability(a),
   },
   {
+    name: 'query_metrics',
+    title: 'Metric series',
+    description:
+      'Read five-minute OTLP rollups by name and optional service or exact label filters, or select lake for historical points. Source workers returns per-minute Workers CPU, wall time and subrequests for the site.',
+    input: inputs.metrics,
+    scope: 'read',
+    run: (s, a) => s.metrics(a),
+  },
+  {
     name: 'service_map',
     title: 'Service dependencies',
     description:

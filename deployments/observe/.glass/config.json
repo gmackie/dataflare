@@ -20,7 +20,8 @@
       "events": "0236827d11da4409abb4f2f2d29cc027",
       "identities": "fcf827f3d3e74ae0be8bbd789ffea53e",
       "spans": "e14f7fa576e34f6ca7b1bed6401e9427",
-      "logs": "15e1c9cff73c43b5acc7b203d47752c2"
+      "logs": "15e1c9cff73c43b5acc7b203d47752c2",
+      "metric_points": "d1ed5a47045745d2aba8aac2df623f98"
     },
     "version": 1,
     "versions": [

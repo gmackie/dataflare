@@ -567,6 +567,23 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
         },
       ],
     });
+    await api('POST', '/otlp/v1/metrics', {
+      resourceMetrics: [
+        {
+          resource,
+          scopeMetrics: [
+            {
+              metrics: [
+                {
+                  name: 'queue.depth',
+                  gauge: { dataPoints: [{ timeUnixNano: nanos(now), asInt: '72' }] },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
     await api('POST', '/otlp/v1/logs', {
       resourceLogs: [
         {
@@ -610,6 +627,12 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
       await page.goto(`${server.glassUrl}/app#key=dev-admin-key`);
       await page.locator('.shell').waitFor();
       await page.goto(`${server.glassUrl}/app#/services?project=${project}&from=-1h`);
+      await page.getByRole('link', { name: 'Metrics', exact: true }).click();
+      await page.getByRole('link', { name: 'queue.depth' }).waitFor();
+      await page.getByLabel('Metric name').fill('unknown.metric');
+      await page.getByRole('button', { name: 'Apply filters' }).click();
+      await page.getByText(/No measurements in this period/).waitFor();
+      await page.getByRole('link', { name: 'Services', exact: true }).click();
       await page.getByRole('link', { name: 'Service map · last hour' }).click();
       await page.getByText('PaymentGateway', { exact: true }).waitFor();
       await page.getByRole('link', { name: 'Service health' }).click();

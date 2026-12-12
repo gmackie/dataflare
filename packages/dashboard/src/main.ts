@@ -20,6 +20,7 @@ import { experimentsPage } from './pages/experiments.ts';
 import { flagsPage } from './pages/flags.ts';
 import { groupsPage } from './pages/groups.ts';
 import { insightsPage } from './pages/insights.ts';
+import { metricsPage } from './pages/metrics.ts';
 import { logsPage, servicesPage, tracesPage } from './pages/observability.ts';
 import { peoplePage } from './pages/people.ts';
 import { pipelinesPage } from './pages/pipelines.ts';
@@ -42,6 +43,7 @@ interface PageDef {
 
 const PAGES: Record<string, PageDef> = {
   services: { label: 'Services', icon: 'gauge', render: servicesPage },
+  metrics: { label: 'Metrics', icon: 'insights', render: metricsPage },
   traces: { label: 'Traces', icon: 'paths', render: tracesPage },
   logs: { label: 'Logs', icon: 'events', render: logsPage },
   reports: { label: 'Reports', icon: 'reports', render: webPage },
@@ -81,7 +83,7 @@ const GROUPS: { label: string; pages: string[] }[] = [
       'errors',
     ],
   },
-  { label: 'Observability', pages: ['services', 'traces', 'logs'] },
+  { label: 'Observability', pages: ['services', 'traces', 'logs', 'metrics'] },
   { label: 'Release', pages: ['flags', 'experiments'] },
   { label: 'Data', pages: ['events', 'pipelines', 'sql', 'usage'] },
 ];
@@ -169,7 +171,7 @@ function navLink(key: string, route: Route): HTMLElement {
       {
         // All sites has no project in its URL; the other pages need one.
         href: href(fleet ? 'dashboards/fleet' : key, {
-          ...(['services', 'traces', 'logs'].includes(key) && !route.params.has('from')
+          ...(['services', 'traces', 'logs', 'metrics'].includes(key) && !route.params.has('from')
             ? { from: '-1h' }
             : {}),
           project:

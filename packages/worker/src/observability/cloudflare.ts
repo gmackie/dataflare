@@ -124,6 +124,50 @@ export class CloudflareTelemetry {
     });
   }
 
+  async performance(worker: WorkerRef, from: number, to: number) {
+    const query = `query Performance($account:String!,$service:String!,$from:Time!,$to:Time!){
+      viewer {accounts(filter:{accountTag:$account}){
+        workersInvocationsAdaptive(limit:1441,orderBy:[datetimeMinute_ASC],
+          filter:{scriptName:$service,datetime_geq:$from,datetime_lt:$to}){
+          dimensions{datetimeMinute} quantiles{cpuTimeP50 wallTimeP50} sum{subrequests requests}
+        }
+      }}
+    }`;
+    const variables = {
+      account: worker.account,
+      service: worker.service,
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+    };
+    const response = await fetch(`${API}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
+    });
+    type Measurement = {
+      dimensions: { datetimeMinute: string };
+      quantiles: { cpuTimeP50: number; wallTimeP50: number };
+      sum: { requests: number; subrequests: number };
+    };
+    const data = (await response.json()) as {
+      errors?: unknown[];
+      data?: { viewer: { accounts: { workersInvocationsAdaptive: Measurement[] }[] } };
+    };
+    const rows = data.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive;
+    if (!response.ok || data.errors?.length || !rows)
+      throw new HttpError(
+        502,
+        'Workers analytics unavailable',
+        'Grant Account Analytics Read and retry.',
+      );
+    return rows.map((r) => ({
+      bucket: Date.parse(r.dimensions.datetimeMinute),
+      cpuP50Us: r.quantiles.cpuTimeP50,
+      wallP50Us: r.quantiles.wallTimeP50,
+      ...r.sum,
+    }));
+  }
+
   /** Invocations of the Worker by outcome, with median and p99 wall time. */
   async health(worker: WorkerRef, from: number, to: number): Promise<WorkerHealth> {
     const result = await this.query<{ calculations?: Calculation[] }>(worker.account, from, to, {

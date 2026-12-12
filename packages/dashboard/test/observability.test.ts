@@ -37,6 +37,7 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
     document: { querySelector: () => null, createElement: element, createElementNS: element },
   });
   const { currentRoute } = await import('../src/state.ts');
+  const { metricsPage } = await import('../src/pages/metrics.ts');
   const { logsPage, tracesPage, servicesPage } = await import('../src/pages/observability.ts');
   const range = { from: '2026-10-10T10:00:00.000Z', to: '2026-10-10T11:00:00.000Z' };
   const traceId = 'bc'.repeat(16);
@@ -51,7 +52,13 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
     reply = result;
     const r = currentRoute();
     const nodes =
-      r.page === 'services' ? servicesPage(r) : r.page === 'logs' ? logsPage(r) : tracesPage(r);
+      r.page === 'metrics'
+        ? metricsPage(r)
+        : r.page === 'services'
+          ? servicesPage(r)
+          : r.page === 'logs'
+            ? logsPage(r)
+            : tracesPage(r);
     const output = new TestNode();
     for (const node of nodes) output.append(node as unknown as TestNode);
     await setImmediate();
@@ -75,6 +82,42 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
   assert.match(view.text, /shop.test/);
   assert.ok(view.links().includes('#/traces?project=shop&service=payments'));
   assert.ok(view.links().includes('#/traces/' + traceId + '?project=shop'));
+  const metrics = await show('metrics?project=shop&name=latency&from=-1h', {
+    source: 'rollups',
+    summary: 'one series',
+    truncated: true,
+    points: [
+      {
+        bucket: 1000,
+        service: 'pay',
+        name: 'latency',
+        kind: 'histogram',
+        temporality: 'delta',
+        unit: 'ms',
+        labels: { route: '/checkout' },
+        stream: 'abc',
+        observations: 3,
+        total: 42,
+        mean: 14,
+        bounds: [20],
+        counts: [2, 1],
+      },
+    ],
+  });
+  assert.match(metrics.text, /route=\/checkout/);
+  assert.match(metrics.text, /latest 500/);
+  assert.match(metrics.text, /Upper bound/);
+  const workers = await show('metrics?project=shop&source=workers', {
+    source: 'workers',
+    service: 'shop',
+    summary: 'site',
+    points: [{ bucket: 1000, cpuP50Us: 1, wallP50Us: 5, requests: 2, subrequests: 1 }],
+  });
+  assert.match(workers.text, /Subrequests/);
+  assert.match(
+    (await show('metrics?project=shop', { source: 'rollups', summary: '', points: [] })).text,
+    /No measurements/,
+  );
   const map = await show('services/map?project=shop&from=-1h', {
     store: 'lake',
     truncated: true,

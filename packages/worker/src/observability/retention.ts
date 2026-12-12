@@ -29,6 +29,7 @@ export async function expireTelemetry(env: Env, now: number): Promise<number> {
     prune(env, 'span_admission', 'bucket', rollups),
     prune(env, 'logs', 'ts_ms', now - d1LogPolicy(env).days * DAY_MS),
     prune(env, 'log_metrics', 'bucket', rollups),
+    prune(env, 'metric_rollups', 'bucket', now - 2 * DAY_MS),
   ]);
   let deleted = results.reduce((n, r) => n + Number(r.meta.changes ?? 0), 0);
   let spans = Number(results[0]?.meta.changes ?? 0);

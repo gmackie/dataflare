@@ -126,6 +126,7 @@ export interface Env {
    */
   SPANS_STREAM?: PipelineStream;
   LOGS_STREAM?: PipelineStream;
+  METRIC_POINTS_STREAM?: PipelineStream;
 
   /** "d1" (default) or "lake". */
   GLASS_STORE?: string;
