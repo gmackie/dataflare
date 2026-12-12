@@ -1004,6 +1004,33 @@ function conformance(name: string, split: boolean) {
     }
 
     it('compares telemetry that is really there, read from each store', async () => {
+      for (const app of [d1, lake]) {
+        const source = app === lake ? 'glass.spans' : 'spans';
+        const { rows, tables } = await app.json<{ rows: { n: number }[]; tables: string }>(
+          'POST',
+          '/api/sql',
+          {
+            body: {
+              project: 'acme',
+              query: `SELECT COUNT(*) AS n FROM ${source} WHERE project = 'acme' AND start_ms > 0`,
+            },
+          },
+        );
+        assert.ok(Number(rows[0]!.n) > 0);
+        assert.ok(tables.includes(source));
+        const found = await app.json<{ traces: { traceId: string; matches: number }[] }>(
+          'GET',
+          '/api/observability/traces?project=acme&service=acme&endpoint=pricing&min_ms=40&attribute=http.route&value=%2Fpricing',
+        );
+        assert.equal(found.traces.length, 1);
+        assert.equal(found.traces[0]?.traceId, PLAIN_TRACE);
+        assert.equal(found.traces[0]?.matches, 1);
+        const filtered = await app.json<LogsResult>(
+          'GET',
+          '/api/logs?project=acme&attribute=order.id&value=7',
+        );
+        assert.equal(filtered.logs.length, 1);
+      }
       const logs = (app: TestApp) => app.json<LogsResult>('GET', '/api/logs?project=acme&from=-2h');
       const [fromD1, fromLake] = await Promise.all([logs(d1), logs(lake)]);
       assert.equal(fromD1.store, 'd1');

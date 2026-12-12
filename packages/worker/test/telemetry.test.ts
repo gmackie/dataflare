@@ -789,6 +789,8 @@ describe('GET /api/logs', () => {
 
   it('filters by service, minimum severity, trace and text', async () => {
     const { bodies } = await seeded();
+    assert.deepEqual(await bodies('&attribute=attempt&value=2'), ['payment retried']);
+    assert.deepEqual(await bodies('&offset=1&limit=1'), ['out of memory']);
     assert.deepEqual(await bodies('&service=shop-worker'), ['payment retried']);
     assert.deepEqual(await bodies('&severity=error'), ['out of memory', 'Payment FAILED']);
     assert.deepEqual(await bodies('&severity=warn&service=shop'), [
@@ -844,6 +846,24 @@ describe('GET /api/logs', () => {
     assert.equal((await t.call('GET', '/api/logs?project=nope', { key: READ })).status, 404);
   });
 
+  it('returns a five minute tail snapshot even if a caller supplies a longer range', async () => {
+    const { t } = await seeded();
+    const rpc = await t.json<{ result: { structuredContent: LogsResult } }>('POST', '/mcp', {
+      key: READ,
+      body: {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'tail_logs', arguments: { project: 'shop', from: '-7d', limit: 1 } },
+      },
+    });
+    const data = rpc.result.structuredContent;
+    assert.equal(Date.parse(data.range.to) - Date.parse(data.range.from), 300000);
+    assert.deepEqual(
+      data.logs.map((l) => l.body),
+      ['payment retried'],
+    );
+  });
   it('is an MCP tool', async () => {
     const { t } = await seeded();
     const rpc = await t.json<{

@@ -17,9 +17,10 @@ import {
   traceExtent,
 } from '@dataflare/core/observability';
 import { spansFromRows, traceSpansSql, traceWindow } from '@dataflare/core/telemetry';
-import { iso } from '@dataflare/core/time';
+import { DAY_MS, iso } from '@dataflare/core/time';
 import type { Env } from '../env.ts';
 import { HttpError } from '../http.ts';
+import { spanRetentionDays } from '../stores/telemetry-d1.ts';
 import type { TelemetryStore } from '../stores/types.ts';
 import { CLOUDFLARE_RETENTION_MS, CloudflareTelemetry, type WorkerRef } from './cloudflare.ts';
 import { logTotals } from './logs.ts';
@@ -101,7 +102,7 @@ function fromApp(scope: Scope, app: AppTelemetry | null, warning?: string) {
       setup: OBSERVABILITY_SETUP,
       ...(warning && { warning }),
     });
-  return result(scope, scope.from, {
+  return result(scope, app.rollupFrom ?? scope.from, {
     source: 'otlp',
     service: app.services.join(', ') || null,
     requests: app.requests,
@@ -123,7 +124,11 @@ function fromApp(scope: Scope, app: AppTelemetry | null, warning?: string) {
  */
 async function workerNumbers(scope: Scope): Promise<ObservabilityResult> {
   const cf = CloudflareTelemetry.fromEnv(scope.env);
-  const appPromise = appTelemetry(scope.env.DB, scope.project, scope.from, scope.to);
+  const retainedFrom = Math.max(scope.from, Date.now() - spanRetentionDays(scope.env) * DAY_MS);
+  const appPromise =
+    retainedFrom < scope.to
+      ? appTelemetry(scope.env.DB, scope.project, retainedFrom, scope.to)
+      : Promise.resolve(null);
   let warning: string | undefined;
   try {
     const worker = await cloudflareWorker(cf, scope);

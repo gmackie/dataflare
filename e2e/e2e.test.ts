@@ -536,6 +536,85 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
     });
     assert.ok(sql.rows[0]!.n >= 1, "the replay joins the visit's events");
   });
+  it('follows a service failure through its trace, log and surrounding context', async () => {
+    const project = 'telemetry-test';
+    await api('POST', '/api/projects', { id: project });
+    const resource = { attributes: [{ key: 'service.name', value: { stringValue: project } }] };
+    const traceId = 'ab'.repeat(16),
+      spanId = 'cd'.repeat(8);
+    const now = Date.now() - 10000;
+    const nanos = (n: number) => String(BigInt(n) * 1000000n);
+    await api('POST', '/otlp/v1/traces', {
+      resourceSpans: [
+        {
+          resource,
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId,
+                  spanId,
+                  name: 'Checkout.confirm',
+                  kind: 2,
+                  startTimeUnixNano: nanos(now),
+                  endTimeUnixNano: nanos(now + 700),
+                  status: { code: 2, message: 'Card unavailable' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    await api('POST', '/otlp/v1/logs', {
+      resourceLogs: [
+        {
+          resource,
+          scopeLogs: [
+            {
+              logRecords: [
+                {
+                  traceId,
+                  spanId,
+                  timeUnixNano: nanos(now),
+                  severityNumber: 17,
+                  body: { stringValue: 'Retry checkout' },
+                },
+                {
+                  timeUnixNano: nanos(now - 1000),
+                  severityNumber: 9,
+                  body: { stringValue: 'Started payment' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const page = await context.newPage();
+    try {
+      await page.goto(`${server.glassUrl}/app#key=dev-admin-key`);
+      await page.locator('.shell').waitFor();
+      await page.goto(`${server.glassUrl}/app#/services?project=${project}&from=-1h`);
+      await page.getByRole('link', { name: 'Find failed spans' }).click();
+      await page.getByLabel('Minimum ms').fill('600');
+      await page.locator('.signal-filters button').click();
+      await page.getByRole('link', { name: 'Checkout.confirm' }).click();
+      await page.getByText('Card unavailable', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Trace logs' }).click();
+      await page.getByText('Retry checkout', { exact: true }).waitFor();
+      assert.equal(await page.getByText('Started payment').count(), 0);
+      await page.getByRole('link', { name: '±1 min' }).click();
+      await page.getByText('Started payment', { exact: true }).waitFor();
+      assert.equal(
+        new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'),
+        project,
+      );
+    } finally {
+      await page.close();
+    }
+  });
+
   it('shows unconfigured and measured-zero product actions and links their details', async () => {
     await api('POST', '/api/projects', { id: 'product-test' });
     const page = await context.newPage();

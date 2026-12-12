@@ -222,6 +222,10 @@ export interface EndpointStats {
 /** The OTLP (e.g. Effect) side of a site: request metrics from every span, traces sampled. */
 export interface AppTelemetry {
   services: string[];
+  /** Service-wide rollups, independent of the top endpoint limit. */
+  byService?: Omit<EndpointStats, 'name'>[];
+  rollupFrom?: number;
+  rollupTo?: number;
   requests: number;
   errors: number;
   errorRate: number;

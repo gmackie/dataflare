@@ -27,7 +27,8 @@ const BUDGETS: Record<string, number> = {
   // 225: dashboards (grid, tiles, templates), the report and alert dialogs, notification channels.
   // First-party report and Paths instrumentation adds about 0.9 KB when bundled.
   // The fleet shortcut and empty-report guidance add about 0.5 KB.
-  'packages/dashboard/dist/app.js': 227,
+  // Services, trace waterfalls and log exploration add 2.3 KB to the admin dashboard.
+  'packages/dashboard/dist/app.js': 229.5,
   // 19: the code field, fold and chip styles shared by the new editors.
   // The weekday and hour heatmap adds its scroll and count styles.
   'packages/dashboard/dist/app.css': 19.25,
@@ -43,7 +44,10 @@ const BUDGETS: Record<string, number> = {
   // Worker observability: the Cloudflare telemetry client and OTLP ingest add about 6.7 KB.
   // Effect traces: collector routing, per-endpoint metrics and sampling add about 2.3 KB.
   // Worker alerts with Alertmanager and PagerDuty delivery add about 6.4 KB.
-  'packages/worker/dist/worker.js': 698,
+  // The telemetry lake and log ingest brought main to 706.5 KB. Search, service
+  // rollups and the embedded observability pages add about 4.2 KB.
+  // Scoped onboarding, Llavero receipts, event streams and the MCP App add about 7 KB.
+  'packages/worker/dist/worker.js': 719,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 

@@ -55,7 +55,7 @@ async function requireAssignment(env: Env, target: Target) {
 export async function verifyReceipt(env: Env, target: Target, to = Date.now()) {
   const project = await requireAssignment(env, target);
   const from = bucketOf(to - 3_600_000);
-  const endpoints = await otlpEndpoints(env.DB, project, from, to, undefined, project);
+  const endpoints = await otlpEndpoints(env.DB, project, from, to, undefined, { service: project });
   const rows = await Promise.all(
     target.routes.map(async (route) => {
       const metric = endpoints.find((e) => e.name === route);
