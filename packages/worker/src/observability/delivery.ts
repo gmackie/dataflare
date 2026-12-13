@@ -50,7 +50,8 @@ function client(env: Env) {
     const r = await fetch(root + path, {
       method: body ? 'POST' : 'GET',
       headers,
-      redirect: 'error',
+      // workerd rejects 'error'. Return redirects to the !ok check without forwarding secrets.
+      redirect: 'manual',
       signal: AbortSignal.timeout(8000),
       body: body ? JSON.stringify(body) : undefined,
     });

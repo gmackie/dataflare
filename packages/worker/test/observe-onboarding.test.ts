@@ -326,7 +326,7 @@ function vault() {
   };
   const api = async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url).replace('https://keys.gmac.io/api/llavero/agent/', '');
-    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.redirect, 'manual');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + secretText);
     if (path === 'bindings') return Response.json({ bindings: state.bindings });
     if (path === 'credentials')
@@ -365,6 +365,25 @@ function vault() {
   };
   return { state, api, t, call };
 }
+
+it('refuses a Llavero redirect before intake even if the body describes a valid binding', async ({
+  mock,
+}) => {
+  const { call, t } = vault();
+  t.env.GLASS_LLAVERO_ACCESS_ID = 'client';
+  t.env.GLASS_LLAVERO_ACCESS_SECRET = 'secret';
+  const requests: Array<[string, RequestRedirect | undefined]> = [];
+  mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push([String(url), init?.redirect]);
+    return Response.json(
+      { bindings: [binding] },
+      { status: 307, headers: { Location: 'https://other.invalid/' } },
+    );
+  });
+  assert.equal(await call(), 'unconfirmed');
+  assert.deepEqual(requests, [['https://keys.gmac.io/api/llavero/agent/bindings', 'manual']]);
+  assert.equal(t.db.sqlite.prepare('SELECT 1 FROM trace_delivery').get(), undefined);
+});
 
 it('pins the binding, credential and destination before sending anything', async ({ mock }) => {
   const { state, call, api, t } = vault();
