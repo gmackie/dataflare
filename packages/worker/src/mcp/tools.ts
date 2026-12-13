@@ -73,6 +73,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.overview(a),
   },
   {
+    name: 'mobile_launches',
+    title: 'Anonymous mobile launches',
+    description:
+      'Read up to seven UTC days of aggregate-only native launches for a project by app, platform and release channel. Separate from ordinary events. Counts are self-reported and do not identify users or prove installs.',
+    input: inputs.mobileLaunches,
+    scope: 'read',
+    run: (s, a) => s.mobileLaunches(a),
+  },
+  {
     name: 'reporting_coverage',
     title: 'Reporting across web, native and backend',
     description:

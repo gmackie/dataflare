@@ -180,6 +180,10 @@ const ROUTES: Record<string, Route> = {
   ...DASHBOARD_ROUTES,
   '/': (c) => Response.redirect(`${c.url.origin}${c.prefix}/app`, 302),
   '/health': async (c) => withCors(json(await c.service.health())),
+  '/mobile-launch': post(async (c) => {
+    await c.service.countMobileLaunch(c.request, c.now);
+    return new Response(null, { status: 204 });
+  }),
   '/e': post(async (c) => {
     await handleIngest(c.request, c.env, c.store, c.now, c.base);
     return accepted();

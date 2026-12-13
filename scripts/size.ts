@@ -55,7 +55,8 @@ const BUDGETS: Record<string, number> = {
   // OTLP metric validation, queries, downsampling and the embedded dashboard add about 6 KB.
   // Log and metric evaluators, two-window SLOs, check snapshots and embedded Alerts (730.7 KB total).
   // Fleet reporting, SDK classification, HTTP outcomes and the embedded table.
-  'packages/worker/dist/worker.js': 734.5,
+  // Anonymous launch counters, scoped aggregate reads and retention (+1.1 KB).
+  'packages/worker/dist/worker.js': 735.25,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 
