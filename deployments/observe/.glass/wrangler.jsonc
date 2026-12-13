@@ -16,6 +16,7 @@
   "vars": {
     "GLASS_OBSERVE_TARGETS": "[{\"project\":\"nathan-staging\",\"stage\":\"staging\",\"app\":\"nathan\",\"worker\":\"nathan-stg-auth\",\"variable\":\"NATHAN_DATAFLARE_SERVER_KEY\",\"events\":[\"onboarding_verified\"],\"routes\":[\"health\",\"admin-mcp\",\"studio\",\"sign-in\",\"auth\",\"other\"]}]",
     "GLASS_PUBLIC_URL": "https://observe.gmac.io",
+    "GLASS_MOBILE_COUNTERS": "classcheck-app:parent:store,classcheck-app:driver:store",
     "GLASS_DASHBOARD_ANALYTICS_PROJECT": "dataflare",
     "GLASS_ACCESS_AUD": "29efb15247e0a2d4e5ffd47186980d5d81393865b75335d8440264aeb55dd65a",
     "GLASS_ACCESS_ADMIN_EMAIL_SHA256": "1d8993f3366b64190254d6416a59f2b757a5d97b9d81e812d1655e817a68018b",

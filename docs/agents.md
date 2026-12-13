@@ -219,3 +219,23 @@ Call `list_product_questions` with an Observe project ID to discover its questio
 The same operations are available with a deployment read key at `GET /api/product-questions`, `GET /api/product-questions/:key` and `GET /api/product-questions/:key/run`. Add `?project=<id>` to scope a request. Existing read credentials cover the deployment. The question's project scopes its measurement.
 
 To export a skill from the CLI, run `dataflare question-skill review-intake --project levelforge`. The default output is the complete Markdown file. `--json` includes the input evidence. Use `dataflare mcp --read` to start a stdio connection with the deployment read key.
+
+### Anonymous native launches
+
+For builds approved for aggregate reporting only, use the read-only MCP tool
+`mobile_launches` with a project, for example `{"project":"classcheck-app"}`.
+The matching read API is `GET /api/mobile-launches?project=classcheck-app`.
+These counts are separate from individual events in `reporting_coverage`.
+A launch means the app runtime started. It cannot establish active users,
+store installs or whether an app was distributed through TestFlight.
+
+The deployment opts in with `GLASS_MOBILE_COUNTERS`, a comma-separated list of
+`project:app:channel` entries. Observe allows only `classcheck-app:parent:store`
+and `classcheck-app:driver:store`. Other deployments default to disabled.
+The native client sends one unauthenticated JSON POST to `/mobile-launch`
+with just `project`, `app`, `channel` and `platform` (`ios` or `android`).
+Do not send keys, cookies, identifiers or URLs. Omit retries. Each accepted
+report increments one counter for the current UTC day. Daily totals expire
+within seven days or the project's shorter retention period. The public
+endpoint does not attest client builds. Treat totals as self-reported.
+Do not test with fabricated production launches.

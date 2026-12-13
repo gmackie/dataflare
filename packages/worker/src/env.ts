@@ -138,6 +138,8 @@ export interface Env {
   GLASS_SERVER_KEY?: string;
   /** Reviewed Observe trace destinations, disabled unless explicitly listed. */
   GLASS_OBSERVE_TARGETS?: string;
+  /** Public aggregate-only counters. Comma-separated project:app:channel entries. */
+  GLASS_MOBILE_COUNTERS?: string;
   /** Dedicated Llavero agent identity for the reviewed trace destinations only. */
   GLASS_LLAVERO_TOKEN?: string;
   GLASS_LLAVERO_ACCESS_ID?: string;

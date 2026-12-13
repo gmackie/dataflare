@@ -220,6 +220,7 @@ import {
   queryMetrics,
   workerMetrics,
 } from './observability/metrics.ts';
+import { countLaunch, launchReport, launchScope } from './observability/mobile-launches.ts';
 import { approved, approvedTargets, verifyReceipt } from './observability/onboarding.ts';
 import { reporting } from './observability/reporting.ts';
 import {
@@ -779,6 +780,7 @@ export const inputs = {
   product: z.object({ project, from: reportRange.from, to: reportRange.to }),
   productQuestionScope,
   productQuestion: productQuestionInput,
+  mobileLaunches: launchScope,
   reportingCoverage: z.strictObject({
     project: trafficScope.shape.project,
     outcomes: z
@@ -2771,6 +2773,16 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       projects: (await listProjects(this.env.DB)).map((p) => p.id),
       ctx: { dialect: this.store.dialect, execute: (sql: string) => this.store.query(sql) },
     };
+  }
+
+  countMobileLaunch(request: Request, now: number) {
+    return countLaunch(this.env, request, now);
+  }
+
+  async mobileLaunches(input: unknown) {
+    const { project } = inputs.mobileLaunches.parse(input);
+    await this.context(project);
+    return launchReport(this.env, project, Date.now());
   }
 
   async reportingCoverage(input: unknown) {

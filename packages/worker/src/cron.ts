@@ -149,6 +149,10 @@ async function expireMinors(env: Env, minors: MinorsPolicies, now: number): Prom
     const cutoff = now - policy.retention_days * DAY_MS;
     events += await deleteEventsBefore(env, cutoff, project);
     await env.DB.batch([
+      env.DB.prepare('DELETE FROM mobile_launch_counts WHERE project = ? AND day_ms < ?').bind(
+        project,
+        cutoff,
+      ),
       env.DB.prepare('DELETE FROM persons WHERE project = ? AND last_seen < ?').bind(
         project,
         cutoff,
