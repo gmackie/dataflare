@@ -73,6 +73,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.overview(a),
   },
   {
+    name: 'reporting_coverage',
+    title: 'Reporting across web, native and backend',
+    description:
+      'Check each registered project or one project over the last 24 hours against the previous day. Returns browser, iOS, Android, native build metadata counts, test builds, server and probe event counts, OTLP requests, failures, logs and metric samples. Use worker_health for Cloudflare traffic. Zero means no observations in retained data.',
+    input: inputs.reportingCoverage,
+    scope: 'read',
+    run: (s, a) => s.reportingCoverage(a),
+  },
+  {
     name: 'instrumentation_coverage',
     title: 'Instrumentation coverage',
     description:

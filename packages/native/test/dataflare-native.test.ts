@@ -51,7 +51,7 @@ function setup(overrides: Partial<DataflareNativeConfig> = {}, status = 204) {
   const client = createDataflare({
     project: 'latchflow',
     platform: { os: 'ios', osVersion: '18.2', device: 'mobile' },
-    app: { version: '1.4.0', build: '42' },
+    app: { version: '1.4.0', build: '42', channel: 'testflight' },
     flushIntervalMs: 0,
     now: () => t,
     fetch: async (url, init) => {
@@ -76,7 +76,7 @@ test('batches events to /e with the wire format the Worker expects', async () =>
   const [batch] = sent;
   assert.equal(batch?.url, 'https://observe.gmac.io/e');
   assert.equal(batch?.body.project, 'latchflow');
-  assert.equal(batch?.body.lib, 'react-native/0.1.0');
+  assert.equal(batch?.body.lib, 'react-native/0.2.0');
   const [screen, booking] = batch?.body.events ?? [];
   assert.equal(screen?.event, '$pageview');
   assert.equal(screen?.url, 'app://latchflow/rooms/:roomId');
@@ -87,6 +87,7 @@ test('batches events to /e with the wire format the Worker expects', async () =>
     { rooms: 2, email: undefined, note: undefined },
   );
   assert.equal(booking?.props.$os, 'ios');
+  assert.equal(booking?.props.$app_channel, 'testflight');
   assert.equal(booking?.props.$app_version, '1.4.0');
   assert.match(
     booking?.id ?? '',

@@ -38,6 +38,7 @@ interface Scope {
   to: number;
   /** A Worker script to use instead of looking one up from the domains. */
   service?: string;
+  explicitService?: boolean;
 }
 
 /** The Worker serving the site, or null without Cloudflare access or a matching Worker. */
@@ -134,6 +135,12 @@ async function workerNumbers(scope: Scope): Promise<ObservabilityResult> {
     const worker = await cloudflareWorker(cf, scope);
     if (cf && worker) {
       const [worked, app] = await Promise.all([fromCloudflare(cf, worker, scope), appPromise]);
+      if (!scope.explicitService && worked.requests === 0 && app?.requests)
+        return fromApp(
+          scope,
+          app,
+          'Cloudflare reported no requests. Showing project OTLP traffic.',
+        );
       return app ? { ...worked, app } : worked;
     }
   } catch (err) {
@@ -248,7 +255,9 @@ export interface HealthReading {
 
 /** OTLP request totals over the scope, for the whole service or one endpoint. */
 async function otlpReading(scope: Scope, endpoint?: string): Promise<HealthReading> {
-  const rows = await otlpEndpoints(scope.env.DB, scope.project, scope.from, scope.to, endpoint);
+  const rows = await otlpEndpoints(scope.env.DB, scope.project, scope.from, scope.to, endpoint, {
+    byService: true,
+  });
   const histogram = new Array<number>(HISTOGRAM_SIZE).fill(0);
   for (const r of rows) r.histogram.forEach((n, i) => (histogram[i]! += n));
   return {
@@ -275,6 +284,10 @@ export async function siteHealth(
   const worker = await cloudflareWorker(cf, scope);
   if (cf && worker) {
     const health = await cf.health(worker, scope.from, scope.to);
+    if (!scope.explicitService && !health.requests && options.source === 'auto') {
+      const app = await otlpReading(scope);
+      if (app.requests) return app;
+    }
     return { ...health, service: worker.service, source: 'cloudflare' };
   }
   if (options.source === 'cloudflare')

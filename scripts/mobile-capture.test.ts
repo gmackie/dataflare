@@ -84,6 +84,13 @@ test('DSN-only opens are transient and omit connection and navigation state', as
   assert.equal(events[0]?.props.mode, undefined);
   assert.equal(events[0]?.props.screen, undefined);
 });
+test('reports only known distribution channels without changing the destination', async () => {
+  for (const channel of ['testflight', 'production', 'internal', 'simulator', 'unknown']) {
+    const { events } = await launch({ dsn: dsn('-staging'), worker, channel });
+    assert.equal(events[0]?.project, 'dataflare-staging');
+    assert.equal(events[0]?.props.$app_channel, channel === 'unknown' ? null : channel);
+  }
+});
 test('development and verification traffic are excluded from usage', async () => {
   for (const build of [{ dev: true, worker }, { analytics: 'verification' }]) {
     const { events } = await launch(build);

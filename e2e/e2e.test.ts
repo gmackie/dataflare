@@ -754,7 +754,12 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
     await page.locator('.sites-table a', { hasText: 'quiet-site' }).waitFor();
     await page.getByRole('link', { name: 'Product instrumentation' }).click();
     await page.getByRole('heading', { name: 'Fleet instrumentation' }).waitFor();
-    await page.getByRole('link', { name: 'quiet-site', exact: true }).click();
+    await page.getByRole('heading', { name: 'Reporting in the last 24 hours' }).waitFor();
+    await page.getByRole('columnheader', { name: 'Android', exact: true }).waitFor();
+    await page
+      .getByRole('link', { name: 'quiet-site', exact: true })
+      .and(page.locator('a[href*="view=instrumentation"]'))
+      .click();
     await page.getByRole('heading', { name: 'quiet-site', exact: true }).waitFor();
     await page.getByText(/No observed traffic/).waitFor();
     await page.getByRole('link', { name: 'Fleet coverage' }).click();

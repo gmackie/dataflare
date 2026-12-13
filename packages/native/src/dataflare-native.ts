@@ -16,7 +16,7 @@
 //   analytics.reset();                                // on sign-out
 //   analytics.flush();                                // when AppState goes to background
 
-export const LIB_VERSION = '0.1.0';
+export const LIB_VERSION = '0.2.0';
 const DEFAULT_HOST = 'https://observe.gmac.io';
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const MAX_QUEUE = 500;
@@ -37,7 +37,12 @@ export interface DataflareNativeConfig {
   host?: string;
   /** Persists the device id and user id. Without it they last for this process only. */
   storage?: DataflareStorage;
-  app?: { version?: string | null; build?: string | null };
+  app?: {
+    version?: string | null;
+    build?: string | null;
+    /** Set from the distribution configuration. Omit when unknown. */
+    channel?: 'production' | 'testflight' | 'internal' | 'simulator';
+  };
   platform: { os: string; osVersion?: string | number | null; device?: 'mobile' | 'tablet' };
   /** Set false for apps that must not link activity to accounts. Default true. */
   identify?: boolean;
@@ -164,6 +169,7 @@ function baseProps(config: DataflareNativeConfig): Record<string, unknown> {
     $os_version: osVersion == null ? null : String(osVersion),
     $app_version: config.app?.version ?? null,
     $app_build: config.app?.build ?? null,
+    $app_channel: config.app?.channel ?? null,
   };
 }
 

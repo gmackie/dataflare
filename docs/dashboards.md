@@ -6,6 +6,12 @@ The same date range controls the traffic charts on **All sites** and on each sit
 
 **Human and bot traffic** counts pageviews submitted to this installation. Public submissions from recognized browsers are labeled likely human. The collector counts detected bot pageviews separately and drops them before analytics, sessions and path rankings. It keeps only the project, timestamp and a salted digest of the event ID to deduplicate retries. Historical pageviews, imports and unfamiliar clients are unclassified. The chart shows when collection began.
 
+Under **Product instrumentation**, the reporting table compares the latest complete
+24 hours to the preceding day, independently of the dashboard date picker. Hover
+over counts for details. Projects ending in `-staging` appear separately. Select a
+project in this table to inspect service health. The last column counts failed
+OTLP request spans. See [Fleet reporting](observability.md#fleet-reporting).
+
 Open **Fleet dashboards** for the overview, traffic patterns and instrumentation coverage across this installation. The fleet overview shows each site's share of pageviews. Select a site in the donut legend to open its traffic report. The weekday and hour heatmap uses the same date range and time zone as the hourly chart. Select **Show counts** to read the exact values.
 
 On **All sites**, **Open a report with data** takes you straight to a site with pageviews in the selected dates. An empty project report shows the latest event and pageview from those dates or the last 30 days. It can suggest dates with pageviews, link to received events or setup, or clear filters if the selected dates have unfiltered traffic. Agents can inspect the same evidence with `report_readiness`.

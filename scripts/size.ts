@@ -31,7 +31,8 @@ const BUDGETS: Record<string, number> = {
   // Service map and session links add 0.8 KB.
   // Metric series, histogram details and Workers performance add about 0.9 KB.
   // Signal alert list, paged check history and investigation links (231.2 KB total).
-  'packages/dashboard/dist/app.js': 232,
+  // Fleet receipt table with day comparisons and mobile build attribution.
+  'packages/dashboard/dist/app.js': 232.25,
   // 19: the code field, fold and chip styles shared by the new editors.
   // The weekday and hour heatmap adds its scroll and count styles.
   'packages/dashboard/dist/app.css': 19.25,
@@ -53,7 +54,8 @@ const BUDGETS: Record<string, number> = {
   // Project-scoped dependency and event queries plus their dashboard views add 2.8 KB.
   // OTLP metric validation, queries, downsampling and the embedded dashboard add about 6 KB.
   // Log and metric evaluators, two-window SLOs, check snapshots and embedded Alerts (730.7 KB total).
-  'packages/worker/dist/worker.js': 731,
+  // Fleet reporting, SDK classification, HTTP outcomes and the embedded table.
+  'packages/worker/dist/worker.js': 734.5,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 

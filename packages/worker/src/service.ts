@@ -221,6 +221,7 @@ import {
   workerMetrics,
 } from './observability/metrics.ts';
 import { approved, approvedTargets, verifyReceipt } from './observability/onboarding.ts';
+import { reporting } from './observability/reporting.ts';
 import {
   checkRange,
   signalOptions,
@@ -778,6 +779,13 @@ export const inputs = {
   product: z.object({ project, from: reportRange.from, to: reportRange.to }),
   productQuestionScope,
   productQuestion: productQuestionInput,
+  reportingCoverage: z.strictObject({
+    project: trafficScope.shape.project,
+    outcomes: z
+      .literal('http')
+      .optional()
+      .describe('Scan the span lake for HTTP status counts, including 5xx and 503.'),
+  }),
   trafficBreakdown: trafficScope,
   reportReadiness: z.object({ project, from: reportRange.from, to: reportRange.to }),
   traffic: trafficScope.extend({
@@ -2300,6 +2308,7 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       from: range.from,
       to: range.to,
       service: spec.service ?? ctx.settings.worker,
+      explicitService: !!spec.service,
     };
   }
 
@@ -2761,6 +2770,21 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
     return {
       projects: (await listProjects(this.env.DB)).map((p) => p.id),
       ctx: { dialect: this.store.dialect, execute: (sql: string) => this.store.query(sql) },
+    };
+  }
+
+  async reportingCoverage(input: unknown) {
+    const { project, outcomes } = inputs.reportingCoverage.parse(input);
+    const { projects, ctx } = await this.trafficScope(project);
+    return {
+      ...(await reporting(
+        this.env,
+        projects,
+        ctx,
+        project,
+        outcomes ? this.telemetry.spans : undefined,
+      )),
+      dashboard: this.link('sites', { project, view: 'instrumentation' }),
     };
   }
 

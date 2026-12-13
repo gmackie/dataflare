@@ -159,6 +159,8 @@ export async function apiRouter(
           'Headline stats and movers (includes upgrade notice when outdated)',
         'GET /api/sites?from=-30d':
           'Every project side by side: visitors, pageviews and trend vs the previous period',
+        'GET /api/reporting-coverage?project=&outcomes=http':
+          'Last 24 hours vs the previous day by SDK and OTLP signal, for one or all registered projects.',
         'GET /api/observability?project=&from=-24h':
           "The site's Worker: requests, failures, median/p99 latency and recent traces (Cloudflare Workers Observability, else OTLP spans)",
         'GET /api/observability/metrics?project=&name=&service=&label=&value=&source=rollups&from=-1h':
@@ -597,6 +599,9 @@ export async function apiRouter(
   );
   r.get('/api/report-readiness', async ({ url }) =>
     json(await service.reportReadiness(params(url))),
+  );
+  r.get('/api/reporting-coverage', async ({ url }) =>
+    json(await service.reportingCoverage(params(url))),
   );
   r.get('/api/instrumentation', async ({ url }) =>
     json(await service.instrumentationCoverage(params(url))),
