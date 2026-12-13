@@ -14,7 +14,7 @@ export interface Definition {
   description: string;
 }
 
-const probes = new Set(['journey_verified', 'deployment_verified']);
+const probes = new Set(['journey_verified', 'deployment_verified', 'onboarding_verified']);
 
 function classify(event: string, role: string) {
   if (probes.has(event)) return 'Operational probe';

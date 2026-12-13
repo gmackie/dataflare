@@ -4,6 +4,7 @@ import type { ObservabilityResult, TraceResult } from '@dataflare/core/observabi
 import type { TraceSearchResult } from '@dataflare/core/telemetry';
 import { runMaintenance } from '../src/cron.ts';
 import { clearCloudflareCache, healthFrom, spansFrom } from '../src/observability/cloudflare.ts';
+import { siteHealth } from '../src/observability/index.ts';
 import { parseOtlp } from '../src/observability/otlp-parse.ts';
 import { D1Store } from '../src/stores/d1.ts';
 import { READ, testApp, wire } from './harness.ts';
@@ -15,7 +16,7 @@ const TRACE = 'fd1429f7f9ed38f6dcbd177e59f6e7cc';
 type Call = { path: string; body: Record<string, unknown> | null };
 
 /** Cloudflare's API as the recorded responses of a Worker `shop` on shop.test. */
-function cloudflare(options: { status?: number } = {}) {
+function cloudflare(options: { status?: number; empty?: boolean } = {}) {
   const calls: Call[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -31,6 +32,7 @@ function cloudflare(options: { status?: number } = {}) {
     const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
     if (url.pathname.endsWith('/workers/domains'))
       return ok([{ hostname: 'shop.test', service: 'shop' }]);
+    if (options.empty) return ok({ calculations: [], traces: [] });
     if (body?.view === 'calculations')
       return ok({
         calculations: [
@@ -362,6 +364,43 @@ describe('worker observability', () => {
     );
     assert.equal(r.service, 'api-worker');
     assert.ok(!cf.calls.some((c) => c.path.endsWith('/domains')));
+  });
+
+  it('uses project OTLP requests when a router reports zero, preserving explicit Cloudflare alerts', async () => {
+    const cf = cloudflare({ empty: true });
+    restore = cf.restore;
+    const t = await setup(CF_ENV);
+    const scope = {
+      env: t.env,
+      project: 'shop',
+      hosts: ['shop.test'],
+      from: NOW - 3600000,
+      to: NOW,
+    };
+    assert.equal((await siteHealth(scope, { source: 'auto' })).source, 'cloudflare');
+    assert.equal(
+      (
+        await t.call('POST', '/otlp/v1/traces', {
+          headers: { 'Content-Type': 'application/json' },
+          body: otlpBody('shop', [{ trace: 1, span: 1, ms: 25, error: true }]),
+        })
+      ).status,
+      200,
+    );
+    const r = await t.json<ObservabilityResult>('GET', '/api/observability?project=shop');
+    assert.equal(r.source, 'otlp');
+    assert.equal(r.errors, 1);
+    assert.equal(r.requests, 1);
+    assert.match(r.warning!, /Cloudflare reported no requests/);
+    const explicit = await t.json<ObservabilityResult>(
+      'GET',
+      '/api/observability?project=shop&service=other',
+    );
+    assert.equal(explicit.source, 'cloudflare');
+    assert.equal(explicit.requests, 0);
+    assert.equal(explicit.app?.requests, 1);
+    assert.equal((await siteHealth(scope, { source: 'auto' })).requests, 1);
+    assert.equal((await siteHealth(scope, { source: 'cloudflare' })).requests, 0);
   });
 
   it('falls back to OTLP spans, and says why Cloudflare failed', async () => {

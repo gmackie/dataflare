@@ -18,6 +18,16 @@ claude mcp add --transport http glass https://glass.<you>.workers.dev/mcp --head
 
 Use the read-only key (`npx dataflare-cli key --read`) for agents that shouldn't change flags or experiments; write tools then return a clear error.
 
+### Check fleet receipt
+
+On the read connection to `https://observe.gmac.io/mcp`, call `reporting_coverage` with
+`{}` for all registered projects or `{"project":"shop"}` for one. Use
+`{"project":"shop","outcomes":"http"}` to include a span lake scan for the last day.
+Omit the project for fleet HTTP results. `httpSource` is `unavailable` on D1-only stores.
+Compare `signals` with the preceding day and inspect `stopped` for changes in receipt.
+Use `worker_health` for Cloudflare outcomes and latency. The scoped onboarding connection
+has no access to these fleet tools.
+
 ### Remote onboarding, events and MCP Apps
 
 Connect to `https://observe.gmac.io/mcp` using Streamable HTTP. Have the host inject a

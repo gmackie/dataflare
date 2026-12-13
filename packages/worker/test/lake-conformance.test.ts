@@ -386,6 +386,8 @@ const READS: [string, string, unknown?][] = [
   ['GET', '/api/issues?from=-7d&order=users&filters=[{"property":"browser","value":"Chrome"}]'],
   ['GET', '/api/overview?from=-7d'],
   ['GET', '/api/sites?from=-7d'],
+  ['GET', '/api/reporting-coverage'],
+  ['GET', '/api/reporting-coverage?project=acme'],
   ['GET', '/api/instrumentation?from=-7d'],
   ['GET', '/api/instrumentation?from=-7d&project=acme'],
   ['GET', '/api/product?from=-7d&project=acme'],
@@ -1052,6 +1054,20 @@ function conformance(name: string, split: boolean) {
         '/api/observability/metrics?project=acme&source=lake&name=requests&label=http.route&value=%2Fbuy',
       );
       assert.equal(data.points[0]!.value, 3.5);
+    });
+
+    it('returns HTTP outcomes only for an explicit request on the full span lake', async () => {
+      const path = '/api/reporting-coverage?project=acme&outcomes=http';
+      const result = await lake.json<{ httpSource: string; projects: { http: unknown }[] }>(
+        'GET',
+        path,
+      );
+      assert.equal(result.httpSource, 'lake');
+      assert.deepEqual(
+        result.projects.map((p) => p.http),
+        [{ observed: 1, failures: 0, unavailable: 0 }],
+      );
+      assert.equal((await d1.json<{ httpSource: string }>('GET', path)).httpSource, 'unavailable');
     });
 
     it('compares telemetry that is really there, read from each store', async () => {

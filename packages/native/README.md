@@ -16,7 +16,13 @@ It has no dependencies. Copy `src/dataflare-native.ts` into the app unchanged (f
 | app events  | `analytics.track('booking_created', { rooms: 2 })`                                       |
 | `$identify` | `analytics.identify(user.id, { plan })` after sign-in; `reset()` on sign-out.            |
 
-Every event carries `$os`, `$os_version`, `$app_version`, `$app_build` and `$lib`. The
+For build attribution, set `app.channel` to `production`, `testflight`, `internal` or
+`simulator` only when distribution is known. Omit it for unknown or shared builds.
+The Dataflare Expo client accepts these values through `EXPO_PUBLIC_DATAFLARE_CHANNEL`.
+This optional label cannot change routing or opt-outs. The collector treats it as
+self-reported metadata. Verify actual distribution against your release system.
+
+Every event carries `$os`, `$os_version`, `$app_version`, `$app_build`, `$app_channel` and `$lib`. The
 User-Agent is `Dataflare-RN/<v> (iPhone; …)` / `(Linux; Android …; Mobile)`, so the dashboard's
 OS and device breakdowns work, and the bot filter never drops it. Requests carry no `Origin`,
 so project origin allow-lists don't apply. String props over 200 characters, and strings that

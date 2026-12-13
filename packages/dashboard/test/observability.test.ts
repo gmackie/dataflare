@@ -65,6 +65,36 @@ test('telemetry navigation preserves project, absolute page boundaries and failu
     assert.equal(request.searchParams.get('project'), 'shop');
     return output;
   }
+  const { reportingPanel } = await import('../src/pages/coverage.ts');
+  const { signals } = await import('@dataflare/core/insights/reporting');
+  const quiet = Object.fromEntries(
+    signals.map((s) => [s, { count: 0, previous: 0, lastSeen: null }]),
+  );
+  reply = {
+    range: { to: 300000 },
+    rollupDays: 1,
+    projects: [
+      { project: 'shop-staging', signals: quiet, stopped: [], failedRequests: 0 },
+      {
+        project: 'shop',
+        signals: {
+          ...quiet,
+          web: { count: 0, previous: 5, lastSeen: 1000 },
+          ios: { count: 4, previous: 2, withBuild: 3, productionBuild: 1, lastSeen: 1500 },
+          requests: { count: 10, previous: 20, lastSeen: 1000 },
+        },
+        stopped: ['web'],
+        failedRequests: 2,
+      },
+    ],
+  };
+  const fleet = reportingPanel(null) as unknown as TestNode;
+  await setImmediate();
+  assert.match(fleet.text, /2 projects .*1 with gaps/);
+  assert.match(fleet.text, /Short rollup retention/);
+  assert.match(fleet.text, /shop Prior only 4/);
+  assert.match(fleet.text, /Staging projects .*shop-staging/);
+  assert.ok(fleet.links().includes('#/services?project=shop'));
   const alert = {
     id: 'w1',
     name: 'Checkout',

@@ -15,6 +15,7 @@ export const { usage: mobileUsage, flush: flushUsage } = createMobileUsage(
     collection: process.env.EXPO_PUBLIC_DATAFLARE,
     analytics: process.env.EXPO_PUBLIC_DATAFLARE_ANALYTICS,
     dev: __DEV__,
+    channel: process.env.EXPO_PUBLIC_DATAFLARE_CHANNEL,
   },
   {
     platform: {

@@ -12,6 +12,7 @@ interface Build {
   collection?: string;
   analytics?: string;
   dev: boolean;
+  channel?: string;
 }
 
 function policy(build: Build) {
@@ -31,10 +32,21 @@ export function createMobileUsage(
   config: Pick<DataflareNativeConfig, 'platform' | 'app' | 'storage' | 'fetch'>,
 ) {
   const route = policy(build);
+  const channel = build.channel;
   const client =
     route && config.platform.os === 'ios'
       ? createDataflare({
           ...config,
+          app: {
+            ...config.app,
+            channel:
+              channel === 'production' ||
+              channel === 'testflight' ||
+              channel === 'internal' ||
+              channel === 'simulator'
+                ? channel
+                : config.app?.channel,
+          },
           project: route.project,
           identify: false,
           storage: route.full ? config.storage : undefined,

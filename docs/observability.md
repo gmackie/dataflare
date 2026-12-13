@@ -10,6 +10,31 @@ failures by outcome, median and p99 latency, and recent traces with every span.
 
 Dataflare reads Cloudflare first and falls back to OTLP spans.
 
+If a discovered or configured Worker reports zero requests while the project has
+OTLP requests, automatic health readings use the application totals. The response
+identifies the source. An explicit Worker query keeps its zero count, as does an
+alert pinned to Cloudflare. Never sum the two views of traffic.
+
+## Fleet reporting
+
+`GET /api/reporting-coverage` covers the latest complete 24 hours of five-minute
+buckets and the preceding day. Add `?project=shop` to narrow the query. The result
+includes quiet registrations. Events count distinct IDs per signal and day. The
+emitter takes precedence over the OS, so mobile browsers count as web. Verification
+and known test builds are separate. Untagged native events remain visible with
+their platform. `withBuild` requires both version and build. `productionBuild` also
+requires the app to declare production distribution. Neither proves a store release.
+
+Backend totals use D1 request, log and metric rollups. Last seen is the bucket
+start for those signals. Retention can trim the previous day and lake writes can
+lag. A gap can reflect low usage. `failedRequests` counts request spans marked
+as errors, including exceptions. It differs from Cloudflare Worker exceptions.
+Add `outcomes=http` to scan the full span lake for HTTP status codes. The
+`http.observed` denominator counts distinct request spans carrying 100–599,
+`failures` counts 5xx and `unavailable` counts 503. This scan deduplicates
+project, trace and span IDs. Only `httpSource=lake` supplies HTTP totals.
+The sampled D1 trace store cannot supply complete HTTP totals.
+
 ## Cloudflare Workers (primary)
 
 Dataflare finds the Worker serving a site from the site's domains: the hosts its pageviews come

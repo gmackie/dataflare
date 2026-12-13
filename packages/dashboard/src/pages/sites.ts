@@ -18,7 +18,7 @@ import { empty, later, pageHeader, panel, table, tabs } from '../components/ui.t
 import { h } from '../dom.ts';
 import { ago, change, count } from '../format.ts';
 import { go, href, prefs, type Route, scope } from '../state.ts';
-import { coveragePanel } from './coverage.ts';
+import { coveragePanel, reportingPanel } from './coverage.ts';
 import { trafficPanels } from './traffic.ts';
 import { trafficBreakdownPanels } from './traffic-breakdown.ts';
 
@@ -266,6 +266,7 @@ export function sitesPage(route: Route): Node[] {
           ? trafficLink('Fleet coverage', 'sites', { project: null, view: 'instrumentation' })
           : trafficLink('All sites', 'sites', { project: null }),
       ]),
+      reportingPanel(project),
       coveragePanel(project),
     ];
   }
